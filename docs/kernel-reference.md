@@ -237,7 +237,8 @@ Metal INT8 attention measured 0.89x/0.78x the fp16 kernel at Wan/LTX shapes.
 
 Per-architecture Metal kernels for the elementwise/copy-heavy glue between
 matmuls, which on MPS costs as much as the matmuls themselves. Each patch
-mirrors eager rounding op-for-op (exact-or-1-ulp) and falls back per call:
+reproduces stock's eager ops byte for byte on PyTorch 2.14+ (including the
+tensor layouts it hands attention) and falls back per call:
 
 - **Lumina / Z-Image (#21)**: fused qkv-split + QK-RMSNorm + RoPE + head
   transpose (~7.5 ms → ~0.5 ms per layer), fused norm+modulate,

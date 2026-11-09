@@ -79,6 +79,16 @@ in about a fifth of values. They now match the eager ops byte for byte, and a
 o-projection fusion off. Speed is unchanged. H3 output bytes change from
 earlier pack versions.
 
+**DiT stock-parity fix (November 9):** the Z-Image, Flux.2, Ideogram 4, Krea2,
+LTX and Wan fusions, and Fibo 2.0's exact route, now produce ComfyUI's own bytes.
+Each workflow matches its kill-switch run in every compared tensor. They had
+drifted to 20–28 dB PSNR because of PyTorch 2.13-style norm rounding, a wrong
+default norm epsilon, FMA-contracted RoPE, attention inputs in a different
+memory layout (SDPA's bytes depend on strides) and block glue from older
+ComfyUI. Speed is unchanged except Flux.2 and LTX sampling, about 3–4% slower
+and still faster than stock. Output bytes of these models change from earlier
+pack versions.
+
 **Latest stable regression: ComfyUI
 [v0.44.2](https://github.com/Comfy-Org/ComfyUI/releases/tag/v0.44.2)** (stable,
 `e6515b16`), with **PyTorch 2.14.1 / Kitchen 0.2.40 / frontend 1.57.6**. On
@@ -484,13 +494,14 @@ v0.44.2 instead, by the PyTorch 2.15 run with their build gates closed.
 
 | Bytes identical to ComfyUI's own path | Changes output bytes (kill switch) |
 |---|---|
-| SDXL GEGLU, Qwen-Image 2.1 T2I, Krea2 FFN pair, LTX 2.5 RoPE fusion, flux-family `apply_rope`, VAE slice attention, H3 DiT norm/RoPE/glue (with `ASFP8_INT8_OPROJ_FUSE=0`); Fibo 2.0†, Flux.3†, MOSS†, SeedVR2 sampling†, YuE2 RoPE†, Krea2 glue†, MPP query-cache attention† | Z-Image `lumina_attn_fast`, Flux.2 `flux_attn_fast`, Ideogram 4 `ideogram_fast`, Krea2 `krea2_attn_fast`, LTX `ltx_fast`, Wan `wan_fast`; the 3D-convolution decomposition `conv3d_mps` and `wan_vae_fast` in the Wan/LTX VAEs (accumulation order); H3 INT8 o-projection FWHT and W8A8 SwiGLU |
+| Z-Image `lumina_attn_fast`, Flux.2 `flux_attn_fast`, Ideogram 4 `ideogram_fast`, Krea2 `krea2_attn_fast` (with its FFN pair and glue), LTX `ltx_fast`, Wan `wan_fast`, Fibo 2.0 `fibo2_fast`, SDXL GEGLU, Qwen-Image 2.1 T2I, LTX 2.5 RoPE fusion, flux-family `apply_rope`, VAE slice attention, H3 DiT norm/RoPE/glue (with `ASFP8_INT8_OPROJ_FUSE=0`); Flux.3†, MOSS†, SeedVR2 sampling†, YuE2 RoPE†, MPP query-cache attention† | The 3D-convolution decomposition `conv3d_mps` and `wan_vae_fast` in the Wan/LTX VAEs (accumulation order); H3 INT8 o-projection FWHT and W8A8 SwiGLU |
 
-The modules in the right column are documented as per-op exact-or-1-ULP or
-accumulation-order equivalent. Over a full sampler such differences grow into
-a different but comparable render: 20–28 dB PSNR against ComfyUI's own path
-in these runs, and 40 dB for the LTX VAE convolution alone. Disable a module
-to get ComfyUI's bytes for that stage. Details:
+The modules in the right column are accumulation-order or quantization changes.
+Over a full workflow they give a different but comparable output: 40 dB PSNR
+for the LTX VAE convolution, 25–27 dB for Wan's VAE, whose encoded image
+conditions the sampler. Disable a module to get ComfyUI's bytes for that stage.
+The six DiT families in the left column moved there with the November 9 fix
+above. Details:
 [exactness audit](benchmarks/m5-ultra-comfy-nightly-fca60fe7-nov09.md#exactness-audit-against-stock).
 
 For a quality comparison, keep prompt, seed, model, dimensions, sampler and step

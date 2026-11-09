@@ -12,8 +12,8 @@ qkv pre-pass (patch #21) and never reach this seam.
 
 Guarded per call: non-MPS, non-bf16, unexpected shapes/layouts, or a freqs
 tensor that doesn't broadcast per-token all fall back to the original.
-Same numerics note as patch #21: exact-or-1-ulp (residual ~3e-5 of elements
-differ by one bf16 ulp at fp32 rounding boundaries vs MPSGraph's fused chain).
+Numerics: byte-identical to Kitchen's eager apply_rope (each fp32 product
+rounded, then the sum; contiguous inputs only, so the output layout matches).
 
 Install rebinds comfy.ldm.flux.math.apply_rope and sweeps sys.modules for
 by-value imports (same pattern as the attention router).
@@ -43,6 +43,9 @@ def _fast_apply_rope(xq, xk, freqs_cis):
         or xq.dim() != 4
         or xk.dim() != 4
         or xq.shape != xk.shape
+        # Stock returns non-contiguous inputs' layout (and attention's bytes
+        # depend on strides); the kernel writes contiguous [B,H,S,D].
+        or not xq.is_contiguous() or not xk.is_contiguous()
     ):
         return _orig(xq, xk, freqs_cis)
     B, H, S, D = xq.shape

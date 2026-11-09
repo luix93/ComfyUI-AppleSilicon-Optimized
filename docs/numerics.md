@@ -15,11 +15,16 @@ Numerical contracts, stated per patch:
   o-projection pre-pass in default mode. H3's LoRA-aware QKV partition
   epilogue and tiled FC1/FC2 bridge are byte-exact against their corresponding
   unfused native runtime-LoRA chains.
-- **Exact-or-1-ulp**: the DiT fusions and VAE norm kernels mirror eager
-  rounding at every point eager rounds (fp32 math between roundings); H3's
-  D=128 cross-head convrot and optional fused SwiGLU use a reassociated FWHT
-  and can move rare quantized values by one integer step. Images shift
-  imperceptibly but deterministically.
+- **Byte-identical to stock**: the DiT fusions (Z-Image, Flux.2, Ideogram 4,
+  Krea2, LTX, Wan, Fibo 2.0, H3 norm/RoPE glue) reproduce the eager ops on
+  PyTorch 2.14+: native `F.rms_norm`'s reduction order and single rounding (or,
+  for the no-weight norm and LayerNorm, the torch ops themselves), Kitchen's
+  eager RoPE with each fp32 product rounded, and stock's attention input
+  layouts. `tests/test_dit_stock_parity.py` guards the kernels.
+- **Exact-or-1-ulp**: the VAE norm kernels mirror eager rounding at every
+  point eager rounds; H3's D=128 cross-head convrot and optional fused SwiGLU
+  use a reassociated FWHT and can move rare quantized values by one integer
+  step. Images shift imperceptibly but deterministically.
 - **Quantization-mode change**: H3's SwiGLU down-projection stays in the
   checkpoint's W8A8 path, while ComfyUI's generic `linear_input_act` helper
   dequantizes that seam to W8A16. The measured local error class is about 1.3%;

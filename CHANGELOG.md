@@ -39,8 +39,23 @@
     `lumina_attn_fast`, Flux.2 `flux_attn_fast`, Ideogram `ideogram_fast`,
     Krea2 `krea2_attn_fast`, LTX `ltx_fast`, Wan `wan_fast`, and the Wan/LTX
     VAE `conv3d_mps`/`wan_vae_fast`.
-  - Nothing changed in these routes. `ASFP8_DISABLE=<module>` restores
-    ComfyUI's bytes for that stage.
+  - `ASFP8_DISABLE=<module>` restores ComfyUI's bytes for that stage.
+- **DiT routes made stock-exact:** Z-Image, Flux.2, Ideogram 4, Krea2, LTX,
+  Wan and Fibo 2.0 now equal their stock references in every compared tensor
+  (Fibo 2's earlier "exact" was against the pack's previous output).
+  [Causes and runs](benchmarks/m5-ultra-comfy-nightly-fca60fe7-nov09.md#dit-routes-made-stock-exact).
+  - Causes: PyTorch 2.13-style norm rounding, a wrong default norm eps (MPS
+    `eps=None` acts as 0), FMA-contracted RoPE, and attention inputs in a
+    different layout (SDPA's bytes depend on strides). Flux.2's block glue
+    also predated ComfyUI's Kitchen `adaln`.
+  - LTX and Wan take their non-reproducible reductions (composite no-weight
+    `rms_norm`, LayerNorm) from torch and fuse only the per-frame modulate.
+  - Speed is unchanged except Flux.2 and LTX sampling, about 3–4% slower and
+    still faster than stock. These models' output bytes change from earlier
+    versions.
+  - New `tests/test_dit_stock_parity.py`; the Flux block tests now require
+    byte equality. The Wan/LTX VAE convolution modules remain accumulation-
+    order changes.
 - **SeedVR2:** admits the new VAE (adaptive slicing is CUDA only; the MPS
   slices are unchanged). Image 55.15 → 45.03 s, same bytes.
 

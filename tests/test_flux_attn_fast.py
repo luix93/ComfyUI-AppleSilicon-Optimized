@@ -4,7 +4,7 @@ Unit tests (always run): install gating, per-call fallback guards (they trip
 before any comfy import, so no ComfyUI checkout is needed).
 
 Parity (needs MPS + importable comfy + ASFP8_DIT_EXT=1): fast forwards match
-the eager block forwards within 1 bf16 ulp at output magnitudes.
+the eager block forwards byte for byte.
 """
 import importlib.util
 import os
@@ -140,10 +140,7 @@ class TestParity:
         ei, et = patch._orig_double(dbl, img.clone(), txt.clone(), vec, pe)
         fi, ft = patch._fast_double_forward(dbl, img.clone(), txt.clone(), vec, pe)
         for f, e in ((fi, ei), (ft, et)):
-            d = (f.float() - e.float()).abs()
-            scale = e.float().abs().max().item()
-            assert d.max().item() <= max(1e-2, scale) * 2 ** -7  # ~1 bf16 ulp
-            assert d.mean().item() < 2e-3
+            assert torch.equal(f, e)  # byte-identical to stock
 
     def test_single_parity(self, blocks):
         _, sgl = blocks
@@ -155,7 +152,4 @@ class TestParity:
 
         e = patch._orig_single(sgl, x.clone(), vec, pe)
         f = patch._fast_single_forward(sgl, x.clone(), vec, pe)
-        d = (f.float() - e.float()).abs()
-        scale = e.float().abs().max().item()
-        assert d.max().item() <= max(1e-2, scale) * 2 ** -7
-        assert d.mean().item() < 2e-3
+        assert torch.equal(f, e)  # byte-identical to stock

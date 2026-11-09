@@ -21,10 +21,11 @@ the block (LayerNorms, modulation and projections) stays eager torch. On the
 validated M5 Ultra / Torch 2.14 build, flux2_glue also fuses Klein 9B's exact
 SwiGLU and single-block MLP output layout.
 
-Numerics: same class as patch #21 — norm is fp32 normalize -> bf16 round ->
-bf16 weight multiply (verified bit-identical to F.rms_norm on MPS), RoPE is
-fp32 pair rotation with RTE store; only the row-sum reduction order differs,
-so outputs are exact-or-1ulp vs eager.
+Numerics: byte-identical to stock on PyTorch 2.14+. The kernels reproduce
+native F.rms_norm (reduction order, one rounding) and Kitchen's eager RoPE (each
+fp32 product rounded, then the sum); attention receives stock's tensor layout,
+and the block glue is stock's own eager sequence (Kitchen adaln, gate product,
+in-place residual add).
 
 Guarded per call: non-MPS, non-bf16, masks, modulation_dims, attn1 patches,
 missing/mismatched pe, or D > 128 all fall back to the original forward.
@@ -66,9 +67,14 @@ def _fallback(which, reason):
     return True
 
 
-def _eps(norm, dtype):
+def _eps(norm, dtype, device=None):
+    """The eps stock's RMSNorm module applies: eps=None goes to F.rms_norm as
+    None, whose effective value is measured on this runtime (None = unknown)."""
     e = getattr(norm, "eps", None)
-    return float(e) if e is not None else float(torch.finfo(dtype).eps)
+    if e is not None:
+        return float(e)
+    from ._common import native_rms_norm_default_eps
+    return native_rms_norm_default_eps(device or "mps", dtype)
 
 
 def _norm_w(norm, device):
@@ -113,7 +119,8 @@ def _fast_double_forward(self, img, txt, vec, pe, attn_mask=None,
                             transformer_options=transformer_options)
 
     from comfy.ldm.flux.layers import apply_mod
-    from comfy.ldm.modules.attention import optimized_attention
+    from comfy.ldm.modules import attention as A
+    modulated_norm = _modulated_norm()
 
     if self.modulation:
         img_mod1, img_mod2 = self.img_mod(vec)
@@ -123,9 +130,9 @@ def _fast_double_forward(self, img, txt, vec, pe, attn_mask=None,
         (img_mod1, img_mod2), (txt_mod1, txt_mod2) = vec
 
     img_qkv = self.img_attn.qkv(
-        apply_mod(self.img_norm1(img), (1 + img_mod1.scale), img_mod1.shift, None))
+        modulated_norm(img, self.img_norm1, img_mod1.scale, img_mod1.shift))
     txt_qkv = self.txt_attn.qkv(
-        apply_mod(self.txt_norm1(txt), (1 + txt_mod1.scale), txt_mod1.shift, None))
+        modulated_norm(txt, self.txt_norm1, txt_mod1.scale, txt_mod1.shift))
     if img_qkv.dtype != torch.bfloat16 or txt_qkv.dtype != torch.bfloat16:
         return _orig_double(self, img, txt, vec, pe, attn_mask=attn_mask,
                             modulation_dims_img=modulation_dims_img,
@@ -134,40 +141,40 @@ def _fast_double_forward(self, img, txt, vec, pe, attn_mask=None,
 
     dev = img.device
     inorm, tnorm = self.img_attn.norm, self.txt_attn.norm
+    eps = [_eps(n, img.dtype, dev) for n in (inorm.query_norm, inorm.key_norm,
+                                             tnorm.query_norm, tnorm.key_norm)]
+    if None in eps or eps[0] != eps[2] or eps[1] != eps[3]:
+        return _orig_double(self, img, txt, vec, pe, attn_mask=attn_mask,
+                            modulation_dims_img=modulation_dims_img,
+                            modulation_dims_txt=modulation_dims_txt,
+                            transformer_options=transformer_options)
+    # Stock concatenates txt|img q/k/v along the sequence: contiguous [B,H,S,D].
     q, k, v = K.qkv2_norm_rope(
         txt_qkv.contiguous(), img_qkv.contiguous(),
         pe.reshape(B * (S_txt + S_img), -1).contiguous(),
         _norm_w(tnorm.query_norm, dev), _norm_w(tnorm.key_norm, dev),
         _norm_w(inorm.query_norm, dev), _norm_w(inorm.key_norm, dev),
-        H, D,
-        _eps(inorm.query_norm, img.dtype), _eps(inorm.key_norm, img.dtype),
+        H, D, eps[0], eps[1],
     )
     del img_qkv, txt_qkv
     _announce("double")
 
     # RoPE already applied — go straight to the router, not flux math.attention.
-    attn = optimized_attention(q, k, v, H, skip_reshape=True,
-                               transformer_options=transformer_options)
+    attn = A.optimized_attention(*_wrap(A, q, k, v), H, skip_reshape=True, mask=None,
+                                 transformer_options=transformer_options,
+                                 **_preferred(self))
     del q, k, v
     txt_attn, img_attn = attn[:, :S_txt], attn[:, S_txt:]
 
-    # gate residual as one addcmul pass (eager: mul then +=, two passes).
-    img = torch.addcmul(img, self.img_attn.proj(img_attn), img_mod1.gate)
+    # The rest is stock's eager sequence (gate product, then in-place add).
+    img += apply_mod(self.img_attn.proj(img_attn), img_mod1.gate, None, None)
     del img_attn
-    img = torch.addcmul(
-        img,
-        self.img_mlp(apply_mod(self.img_norm2(img), (1 + img_mod2.scale),
-                               img_mod2.shift, None)),
-        img_mod2.gate)
-
-    txt = torch.addcmul(txt, self.txt_attn.proj(txt_attn), txt_mod1.gate)
+    img += apply_mod(self.img_mlp(modulated_norm(img, self.img_norm2, img_mod2.scale,
+                                                 img_mod2.shift)), img_mod2.gate, None, None)
+    txt += apply_mod(self.txt_attn.proj(txt_attn), txt_mod1.gate, None, None)
     del txt_attn
-    txt = torch.addcmul(
-        txt,
-        self.txt_mlp(apply_mod(self.txt_norm2(txt), (1 + txt_mod2.scale),
-                               txt_mod2.shift, None)),
-        txt_mod2.gate)
-
+    txt += apply_mod(self.txt_mlp(modulated_norm(txt, self.txt_norm2, txt_mod2.scale,
+                                                 txt_mod2.shift)), txt_mod2.gate, None, None)
     return img, txt
 
 
@@ -195,31 +202,40 @@ def _fast_single_forward(self, x, vec, pe, attn_mask=None, modulation_dims=None,
                             transformer_options=transformer_options)
 
     from comfy.ldm.flux.layers import apply_mod
-    from comfy.ldm.modules.attention import optimized_attention
+    from comfy.ldm.modules import attention as A
+    modulated_norm = _modulated_norm()
 
     if self.modulation:
         mod, _ = self.modulation(vec)
     else:
         mod = vec   # global modulation (Flux2): precomputed ModulationOut
-    lin = self.linear1(
-        apply_mod(self.pre_norm(x), (1 + mod.scale), mod.shift, None))
-    if lin.dtype != torch.bfloat16:
+    lin = self.linear1(modulated_norm(x, self.pre_norm, mod.scale, mod.shift))
+    if lin.dtype != torch.bfloat16 or not lin.is_contiguous():
         return _orig_single(self, x, vec, pe, attn_mask=attn_mask,
                             modulation_dims=modulation_dims,
                             transformer_options=transformer_options)
 
+    eps_q = _eps(self.norm.query_norm, x.dtype, x.device)
+    eps_k = _eps(self.norm.key_norm, x.dtype, x.device)
+    if eps_q is None or eps_k is None:
+        return _orig_single(self, x, vec, pe, attn_mask=attn_mask,
+                            modulation_dims=modulation_dims,
+                            transformer_options=transformer_options)
     # linear1 output is [B, S, 3*H*D + mlp_first]; the kernel reads the qkv
-    # columns via the row stride — no split copy.
-    q, k, v = K.qkv_norm_rope(
+    # columns via the row stride — no split copy. q/k come back contiguous
+    # [B,H,S,D] like stock's QKNorm outputs; v is stock's strided view.
+    q, k, _ = K.qkv_norm_rope(
         lin, pe.reshape(B * S, -1).contiguous(),
         _norm_w(self.norm.query_norm, x.device), _norm_w(self.norm.key_norm, x.device),
-        H, H, D,
-        _eps(self.norm.query_norm, x.dtype), _eps(self.norm.key_norm, x.dtype),
+        H, H, D, eps_q, eps_k,
+        with_v=False,
     )
+    v = lin[..., :3 * self.hidden_size].view(B, S, 3, H, D).permute(2, 0, 3, 1, 4)[2]
 
     _announce("single")
-    attn = optimized_attention(q, k, v, H, skip_reshape=True,
-                               transformer_options=transformer_options)
+    attn = A.optimized_attention(*_wrap(A, q, k, v), H, skip_reshape=True, mask=None,
+                                 transformer_options=transformer_options,
+                                 **_preferred(self))
     del q, k, v
 
     merged = flux2_glue.single_mlp_input(self, lin, attn)
@@ -232,8 +248,27 @@ def _fast_single_forward(self, x, vec, pe, attn_mask=None, modulation_dims=None,
             mlp = self.mlp_act(mlp)
         merged = torch.cat((attn, mlp), 2)
     output = self.linear2(merged)
-    x = torch.addcmul(x, output, mod.gate)
+    x += apply_mod(output, mod.gate, None, None)
     return x
+
+
+def _modulated_norm():
+    """Stock modulated_norm (Kitchen adaln on current cores) without dims."""
+    import comfy.ldm.flux.layers as FL
+    fn = getattr(FL, "modulated_norm", None)
+    if fn is not None:
+        return lambda x, norm, scale, shift: fn(x, norm, scale, shift, None)
+    return lambda x, norm, scale, shift: FL.apply_mod(norm(x), 1 + scale, shift, None)
+
+
+def _wrap(A, *tensors):
+    wrap = getattr(A, "AttentionTensorContainer", None)
+    return tensors if wrap is None else tuple(wrap(t) for t in tensors)
+
+
+def _preferred(block):
+    att = getattr(block, "comfy_attention", None)
+    return {} if att is None else {"preferred_attention": att}
 
 
 def install():

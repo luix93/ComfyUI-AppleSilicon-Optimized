@@ -11,10 +11,11 @@ full k/v repeat-copy even when n_rep == 1. The dit_ext Metal kernel does the
 whole chain in one pass (~0.5 ms) and writes q/k/v directly in [B, H, S, D]
 attention layout.
 
-Numerics: norm+rope rounding matches the eager chain (fp32 normalize -> bf16
-round -> bf16 weight mul; fp32 rope on the rounded values); only the row-sum
-reduction order differs, so outputs are exact-or-1ulp vs eager (bounded in
-tests). Guarded per call: any unsupported case (non-MPS, non-bf16, D not in
+Numerics: byte-identical to stock on PyTorch 2.14+. The norm reproduces native
+F.rms_norm (its reduction order, one rounding of (x*inv)*w), RoPE reproduces
+comfy_kitchen's eager apply_rope1 (each fp32 product rounded, then the sum), and
+attention receives stock's tensor layout. The block glue mirrors the eager ops
+(rms_norm, *(1+scale), gate*norm, +x), each rounded as eager rounds it. Guarded per call: any unsupported case (non-MPS, non-bf16, D not in
 {64, 96, 128}, GQA with n_rep > 1, unexpected freqs layout) falls back to the
 original forward. Kill switch: ASFP8_DIT_EXT unset/0 (opt-in).
 """
@@ -32,8 +33,16 @@ _kernel = None
 
 
 def _eps(norm, dtype):
+    # eps=None: F.rms_norm uses the epsilon of its fp32 compute type, also for
+    # bf16 inputs. `dtype` is kept for callers' signature compatibility.
     e = getattr(norm, "eps", None)
-    return float(e) if e is not None else float(torch.finfo(dtype).eps)
+    return float(e) if e is not None else float(torch.finfo(torch.float32).eps)
+
+
+def _stock_eps(norm):
+    # Stock JointAttention: q_norm's eps for both q and k, float32 eps if unset.
+    e = getattr(norm, "eps", None)
+    return float(e) if e is not None else float(torch.finfo(torch.float32).eps)
 
 
 def _fast_forward(self, x, x_mask, freqs_cis, transformer_options={}):
@@ -47,6 +56,7 @@ def _fast_forward(self, x, x_mask, freqs_cis, transformer_options={}):
         or x.dtype != torch.bfloat16
         or D not in (64, 96, 128)
         or Hq != Hkv                      # n_rep > 1 needs the repeat path
+        or not getattr(self, "qk_norm", True)
         or qw is None or kw is None
         or freqs_cis is None
         or freqs_cis.dtype != torch.float32
@@ -57,20 +67,29 @@ def _fast_forward(self, x, x_mask, freqs_cis, transformer_options={}):
                              transformer_options=transformer_options)
 
     qkv = self.qkv(x)
-    if qkv.dtype != torch.bfloat16:
+    if qkv.dtype != torch.bfloat16 or not qkv.is_contiguous():
         return _orig_forward(self, x, x_mask, freqs_cis,
                              transformer_options=transformer_options)
-    xq, xk, xv = _kernel.qkv_norm_rope(
-        qkv.contiguous(),
+    eps = _stock_eps(self.q_norm)
+    # q/k come back as [B, H, S, D] views of [B, S, H, D] storage and v as the
+    # strided view of the qkv output: exactly the tensors stock hands attention
+    # (SDPA's bytes depend on the input strides).
+    xq, xk, _ = _kernel.qkv_norm_rope(
+        qkv,
         freqs_cis.reshape(B * S, -1).contiguous(),
         qw.to(dtype=torch.bfloat16, device=x.device),
         kw.to(dtype=torch.bfloat16, device=x.device),
-        Hq, Hkv, D,
-        _eps(self.q_norm, x.dtype), _eps(self.k_norm, x.dtype),
+        Hq, Hkv, D, eps, eps, tok_major=True, with_v=False,
     )
-    from comfy.ldm.modules.attention import optimized_attention_masked
-    out = optimized_attention_masked(xq, xk, xv, Hq, x_mask, skip_reshape=True,
-                                     transformer_options=transformer_options)
+    xv = qkv[..., (Hq + Hkv) * D:].view(B, S, Hkv, D).movedim(1, 2)
+    from comfy.ldm.modules import attention as A
+    wrap = getattr(A, "AttentionTensorContainer", lambda t: t)  # older cores: plain tensors
+    extra = {}
+    if hasattr(self, "comfy_attention"):
+        extra["preferred_attention"] = self.comfy_attention
+    out = A.optimized_attention_masked(
+        wrap(xq), wrap(xk), wrap(xv),
+        Hq, x_mask, skip_reshape=True, transformer_options=transformer_options, **extra)
     return self.out(out)
 
 

@@ -94,6 +94,7 @@ kernel void qkv_norm_rope_bf16(
     constant float& eps_q [[buffer(11)]],
     constant float& eps_k [[buffer(12)]],
     constant uint&  rowStride [[buffer(13)]],  // elements per token row (>= (Hq+2Hkv)*D)
+    constant uint&  tokMajor  [[buffer(14)]],  // 1: q/k stored [B, S, H, D]
     uint2  tgid      [[threadgroup_position_in_grid]],
     ushort lid       [[thread_index_in_threadgroup]],
     ushort simd_lane [[thread_index_in_simdgroup]],
@@ -117,21 +118,16 @@ kernel void qkv_norm_rope_bf16(
   }
 
   // fp32 sum of squares across the D threads (simd butterfly + combine).
-  float x = float(row[lid]);
-  float ss = simd_sum(x * x);
-  threadgroup float tg[4];
-  if (simd_lane == 0) tg[simd_id] = ss;
-  threadgroup_barrier(mem_flags::mem_threadgroup);
-  float tot = 0.0f;
-  const ushort nsg = ushort(D >> 5);
-  for (ushort i = 0; i < nsg; i++) tot += tg[i];
+  threadgroup float tg[32];
+  const float x = float(row[lid]);
+  const float tot = torch_rms_sumsq(row, D, lid, simd_lane, simd_id,
+                                    ushort(D >> 5), tg);
 
   const float eps = is_q ? eps_q : eps_k;
   const float inv = precise::rsqrt(precise::divide(tot, float(D)) + eps);
   const device bfloat* w = is_q ? qw : kw;
-  // F.rms_norm rounding: fp32 normalize -> bf16 round -> bf16 weight multiply.
-  bfloat y0 = bf16_rte(x * inv);
-  bfloat y = bf16_rte(float(y0) * float(w[lid]));
+  // Native F.rms_norm (torch >= 2.14): one rounding of (x * inv) * w.
+  bfloat y = bf16_rte((x * inv) * float(w[lid]));
 
   // RoPE (flux apply_rope): consecutive pairs (2i, 2i+1); fp32 math on the
   // bf16-rounded normed value; partner via lane shuffle (pair is lid^1).
@@ -142,11 +138,18 @@ kernel void qkv_norm_rope_bf16(
   const device float* f = freqs + ((ulong)token * (D >> 1) + i) * 4u + j * 2u;
   const float x0 = (j == 0u) ? yf : partner;
   const float x1 = (j == 0u) ? partner : yf;
-  const float o = f[0] * x0 + f[1] * x1;
+  float o;
+  {
+    // Kitchen eager apply_rope1 rounds each fp32 product, then the sum.
+#pragma clang fp contract(off)
+    o = f[0] * x0 + f[1] * x1;
+  }
 
   device bfloat* outp = is_q ? qo : ko;
   const uint Hh = is_q ? Hq : Hkv;
-  outp[(((ulong)b * Hh + h) * S + s) * D + lid] = bf16_rte(o);
+  const ulong oidx = tokMajor ? ((ulong)token * Hh + h) * D + lid
+                              : (((ulong)b * Hh + h) * S + s) * D + lid;
+  outp[oidx] = bf16_rte(o);
 }
 // Two-source variant for flux DoubleStreamBlock: txt_qkv (S_a tokens) and
 // img_qkv (S_b tokens) each get their own QK RMSNorm weights, RoPE over the
@@ -200,20 +203,15 @@ kernel void qkv2_norm_rope_bf16(
     return;
   }
 
-  float x = float(row[lid]);
-  float ss = simd_sum(x * x);
-  threadgroup float tg[4];
-  if (simd_lane == 0) tg[simd_id] = ss;
-  threadgroup_barrier(mem_flags::mem_threadgroup);
-  float tot = 0.0f;
-  const ushort nsg = ushort(D >> 5);
-  for (ushort i = 0; i < nsg; i++) tot += tg[i];
+  threadgroup float tg[32];
+  const float x = float(row[lid]);
+  const float tot = torch_rms_sumsq(row, D, lid, simd_lane, simd_id,
+                                    ushort(D >> 5), tg);
 
   const float eps = is_q ? eps_q : eps_k;
   const float inv = precise::rsqrt(precise::divide(tot, float(D)) + eps);
   const device bfloat* w = is_q ? (from_a ? qw_a : qw_b) : (from_a ? kw_a : kw_b);
-  bfloat y0 = bf16_rte(x * inv);
-  bfloat y = bf16_rte(float(y0) * float(w[lid]));
+  bfloat y = bf16_rte((x * inv) * float(w[lid]));
 
   // RoPE indexed by the CONCATENATED token position (pe covers txt+img).
   float yf = float(y);
@@ -223,7 +221,12 @@ kernel void qkv2_norm_rope_bf16(
   const device float* f = freqs + ((ulong)token * (D >> 1) + i) * 4u + j * 2u;
   const float x0 = (j == 0u) ? yf : partner;
   const float x1 = (j == 0u) ? partner : yf;
-  const float o = f[0] * x0 + f[1] * x1;
+  float o;
+  {
+    // Kitchen eager apply_rope1 rounds each fp32 product, then the sum.
+#pragma clang fp contract(off)
+    o = f[0] * x0 + f[1] * x1;
+  }
 
   device bfloat* outp = is_q ? qo : ko;
   outp[(((ulong)b * H + h) * S + s) * D + lid] = bf16_rte(o);
@@ -340,16 +343,12 @@ kernel void qkv3_norm_rope_bf16(
     return;
   }
 
-  float x = float(row[lid]);
-  float ss = simd_sum(x * x);
-  threadgroup float tg[4];
-  if (simd_lane == 0) tg[simd_id] = ss;
-  threadgroup_barrier(mem_flags::mem_threadgroup);
-  float tot = 0.0f;
-  const ushort nsg = ushort(D >> 5);
-  for (ushort i = 0; i < nsg; i++) tot += tg[i];
+  threadgroup float tg[32];
+  const float x = float(row[lid]);
+  const float tot = torch_rms_sumsq(row, D, lid, simd_lane, simd_id,
+                                    ushort(D >> 5), tg);
 
-  // Krea2 RMSNorm: fp32 normalize * fp32 weight, one rounding at the end.
+  // Krea2 RMSNorm: native fp32 F.rms_norm((x*inv)*w), then .to(bf16).
   const float inv = precise::rsqrt(precise::divide(tot, float(D)) + eps);
   const device float* w = is_q ? qw : kw;
   bfloat y = bf16_rte(x * inv * w[lid]);
@@ -362,7 +361,12 @@ kernel void qkv3_norm_rope_bf16(
   const device float* f = freqs + ((ulong)token * (D >> 1) + i) * 4u + j * 2u;
   const float x0 = (j == 0u) ? yf : partner;
   const float x1 = (j == 0u) ? partner : yf;
-  const float o = f[0] * x0 + f[1] * x1;
+  float o;
+  {
+    // Kitchen eager apply_rope1 rounds each fp32 product, then the sum.
+#pragma clang fp contract(off)
+    o = f[0] * x0 + f[1] * x1;
+  }
 
   device bfloat* outp = is_q ? qo : ko;
   const uint Hh = is_q ? Hq : Hkv;
@@ -400,7 +404,12 @@ kernel void rope_qk_bf16(
   const float x0 = (j == 0u) ? x : partner;
   const float x1 = (j == 0u) ? partner : x;
   device bfloat* dst = is_q ? qo : ko;
-  dst[idx] = bf16_rte(f[0] * x0 + f[1] * x1);
+  float o;
+  {
+#pragma clang fp contract(off)
+    o = f[0] * x0 + f[1] * x1;
+  }
+  dst[idx] = bf16_rte(o);
 }
 
 // LTX split-RoPE: x [B,T,H*D] with per-head cos/sin [B,H,T,D/2] accessed via
@@ -462,17 +471,8 @@ kernel void rms_mod_bf16(
   const uint b = tgid / S;
   const uint m = (Sm == 1u) ? 0u : ((tgid % S) / PPF);
   const device bfloat* row = x + (ulong)tgid * C;
-  float ss = 0.0f;
-  for (uint d = lid; d < C; d += 256) {
-    float v = float(row[d]);
-    ss += v * v;
-  }
-  ss = simd_sum(ss);
-  threadgroup float tg[8];
-  if (simd_lane == 0) tg[simd_id] = ss;
-  threadgroup_barrier(mem_flags::mem_threadgroup);
-  float tot = 0.0f;
-  for (ushort i = 0; i < 8; i++) tot += tg[i];
+  threadgroup float tg[32];
+  const float tot = torch_rms_sumsq(row, C, lid, simd_lane, simd_id, 8, tg);
   const float inv = precise::rsqrt(precise::divide(tot, float(C)) + eps);
 
   const device bfloat* sc = scale + ((ulong)b * Sm + m) * C;
@@ -486,7 +486,40 @@ kernel void rms_mod_bf16(
   }
 }
 
-// rmsnorm(x)*w then modulate by (1+scale): out = (bf16(x_f*inv)*w) * bf16(1+scale).
+// rms_mod with the row scale precomputed by torch. Native no-weight
+// F.rms_norm on MPS is ATen's composite (fp32 upcast, pow(2).mean(), rsqrt),
+// whose mean reduction a kernel cannot reproduce; the caller computes inv
+// with those exact ops and this pass fuses the rounding chain
+// bf16(bf16(bf16(x*inv) * bf16(1+scale)) + shift) with per-frame rows.
+kernel void rms_mod_inv_bf16(
+    device const bfloat* x     [[buffer(0)]],  // [B*S, C]
+    device const float*  inv   [[buffer(1)]],  // [B*S]
+    device const bfloat* scale [[buffer(2)]],  // [B, Sm, C]
+    device const bfloat* shift [[buffer(3)]],  // [B, Sm, C]
+    device bfloat*       out   [[buffer(4)]],  // [B*S, C]
+    constant uint&  S    [[buffer(5)]],
+    constant uint&  Sm   [[buffer(6)]],
+    constant uint&  C    [[buffer(7)]],
+    constant uint&  PPF  [[buffer(8)]],
+    uint  tgid      [[threadgroup_position_in_grid]],
+    ushort lid      [[thread_index_in_threadgroup]])
+{
+  const uint b = tgid / S;
+  const uint m = (Sm == 1u) ? 0u : ((tgid % S) / PPF);
+  const device bfloat* row = x + (ulong)tgid * C;
+  const float r = inv[tgid];
+  const device bfloat* sc = scale + ((ulong)b * Sm + m) * C;
+  const device bfloat* sh = shift + ((ulong)b * Sm + m) * C;
+  device bfloat* o = out + (ulong)tgid * C;
+  for (uint d = lid; d < C; d += 256) {
+    bfloat y = bf16_rte(float(row[d]) * r);
+    bfloat mscale = bf16_rte(1.0f + float(sc[d]));
+    bfloat p = bf16_rte(float(y) * float(mscale));
+    o[d] = bf16_rte(float(p) + float(sh[d]));
+  }
+}
+
+// rmsnorm(x)*w then modulate by (1+scale): out = bf16((x_f*inv)*w) * bf16(1+scale).
 // One threadgroup (256 threads) per token row; row width Dm arbitrary.
 kernel void norm_modulate_bf16(
     device const bfloat* x     [[buffer(0)]],  // [B*S, Dm]
@@ -503,24 +536,14 @@ kernel void norm_modulate_bf16(
 {
   const uint b = tgid / S;
   const device bfloat* row = x + (ulong)tgid * Dm;
-  float ss = 0.0f;
-  for (uint d = lid; d < Dm; d += 256) {
-    float v = float(row[d]);
-    ss += v * v;
-  }
-  ss = simd_sum(ss);
-  threadgroup float tg[8];
-  if (simd_lane == 0) tg[simd_id] = ss;
-  threadgroup_barrier(mem_flags::mem_threadgroup);
-  float tot = 0.0f;
-  for (ushort i = 0; i < 8; i++) tot += tg[i];
+  threadgroup float tg[32];
+  const float tot = torch_rms_sumsq(row, Dm, lid, simd_lane, simd_id, 8, tg);
   const float inv = precise::rsqrt(precise::divide(tot, float(Dm)) + eps);
 
   const device bfloat* sc = scale + (ulong)b * Dm;
   device bfloat* o = out + (ulong)tgid * Dm;
   for (uint d = lid; d < Dm; d += 256) {
-    bfloat y1 = bf16_rte(float(row[d]) * inv);
-    bfloat y = bf16_rte(float(y1) * float(w[d]));
+    bfloat y = bf16_rte((float(row[d]) * inv) * float(w[d]));
     bfloat m = bf16_rte(1.0f + float(sc[d]));
     o[d] = bf16_rte(float(y) * float(m));
   }
@@ -544,17 +567,8 @@ kernel void norm_gate_residual_bf16(
 {
   const uint b = tgid / S;
   const device bfloat* row = y + (ulong)tgid * Dm;
-  float ss = 0.0f;
-  for (uint d = lid; d < Dm; d += 256) {
-    float v = float(row[d]);
-    ss += v * v;
-  }
-  ss = simd_sum(ss);
-  threadgroup float tg[8];
-  if (simd_lane == 0) tg[simd_id] = ss;
-  threadgroup_barrier(mem_flags::mem_threadgroup);
-  float tot = 0.0f;
-  for (ushort i = 0; i < 8; i++) tot += tg[i];
+  threadgroup float tg[32];
+  const float tot = torch_rms_sumsq(row, Dm, lid, simd_lane, simd_id, 8, tg);
   const float inv = precise::rsqrt(precise::divide(tot, float(Dm)) + eps);
 
   const device bfloat* g = tgate + (ulong)b * Dm;
@@ -562,9 +576,8 @@ kernel void norm_gate_residual_bf16(
   device bfloat* o = out + (ulong)tgid * Dm;
   for (uint d = lid; d < Dm; d += 256) {
     // Manual RTE at every rounding point, mirroring eager op-by-op:
-    // n = bf16(norm)*w ; p = g*n ; out = x + p.
-    bfloat n1 = bf16_rte(float(row[d]) * inv);
-    bfloat n = bf16_rte(float(n1) * float(w[d]));
+    // n = bf16((y*inv)*w) (native rms_norm) ; p = g*n ; out = x + p.
+    bfloat n = bf16_rte((float(row[d]) * inv) * float(w[d]));
     bfloat p = bf16_rte(float(g[d]) * float(n));
     o[d] = bf16_rte(float(xr[d]) + float(p));
   }
@@ -971,10 +984,14 @@ static id<MTLComputePipelineState> pso() { return pso_named(@"qkv_norm_rope_bf16
 // fused qkv+mlp linear1 output feeds in directly, no split copy), freqs
 // [B*S, D/2, 2, 2] fp32 (contiguous), qw/kw [D] bf16
 // -> (q [B,Hq,S,D], k [B,Hkv,S,D], v [B,Hkv,S,D]) bf16.
+// tok_major: q/k are stored [B, S, H, D] and returned as [B, H, S, D] transposed
+// views (the layout stock Lumina hands attention after movedim). with_v=false
+// skips the v copy (returned undefined) so callers can pass stock's own view.
 std::vector<torch::Tensor> qkv_norm_rope(torch::Tensor qkv, torch::Tensor freqs,
                                          torch::Tensor qw, torch::Tensor kw,
                                          int64_t Hq, int64_t Hkv, int64_t D,
-                                         double eps_q, double eps_k) {
+                                         double eps_q, double eps_k,
+                                         bool tok_major, bool with_v) {
   TORCH_CHECK(qkv.is_mps() && freqs.is_mps() && qw.is_mps() && kw.is_mps(),
               "inputs must be on mps");
   TORCH_CHECK(qkv.scalar_type() == torch::kBFloat16, "qkv must be bf16");
@@ -989,9 +1006,16 @@ std::vector<torch::Tensor> qkv_norm_rope(torch::Tensor qkv, torch::Tensor freqs,
   const int64_t B = qkv.size(0), S = qkv.size(1);
   const uint rowStride = (uint)qkv.size(2);
   auto opts = qkv.options();
-  auto q = torch::empty({B, Hq, S, D}, opts);
-  auto k = torch::empty({B, Hkv, S, D}, opts);
-  auto v = torch::empty({B, Hkv, S, D}, opts);
+  torch::Tensor q, k;
+  if (tok_major) {
+    q = torch::empty({B, S, Hq, D}, opts);
+    k = torch::empty({B, S, Hkv, D}, opts);
+  } else {
+    q = torch::empty({B, Hq, S, D}, opts);
+    k = torch::empty({B, Hkv, S, D}, opts);
+  }
+  // Unused v slot when with_v=false: a 1-element dummy keeps the binding valid.
+  auto v = with_v ? torch::empty({B, Hkv, S, D}, opts) : torch::empty({1}, opts);
 
   id<MTLComputePipelineState> p = pso();
   MPSStream* stream = getCurrentMPSStream();
@@ -1003,6 +1027,8 @@ std::vector<torch::Tensor> qkv_norm_rope(torch::Tensor qkv, torch::Tensor freqs,
     offs[i] = ts[i].storage_offset() * ts[i].element_size();
   }
   uint Su = (uint)S, Hqu = (uint)Hq, Hkvu = (uint)Hkv, Du = (uint)D;
+  uint tokMajor = tok_major ? 1u : 0u;
+  const int64_t slots = Hq + (with_v ? 2 : 1) * Hkv;
   float eq = (float)eps_q, ek = (float)eps_k;
 
   dispatch_sync(stream->queue(), ^(){
@@ -1017,11 +1043,16 @@ std::vector<torch::Tensor> qkv_norm_rope(torch::Tensor qkv, torch::Tensor freqs,
       [enc setBytes:&eq   length:sizeof(float) atIndex:11];
       [enc setBytes:&ek   length:sizeof(float) atIndex:12];
       [enc setBytes:&rowStride length:sizeof(uint) atIndex:13];
-      [enc dispatchThreadgroups:MTLSizeMake((NSUInteger)(B * S), (NSUInteger)(Hq + 2 * Hkv), 1)
+      [enc setBytes:&tokMajor length:sizeof(uint) atIndex:14];
+      [enc dispatchThreadgroups:MTLSizeMake((NSUInteger)(B * S), (NSUInteger)slots, 1)
           threadsPerThreadgroup:MTLSizeMake((NSUInteger)D, 1, 1)];
     }
   });
-  return {q, k, v};
+  if (tok_major) {
+    q = q.transpose(1, 2);
+    k = k.transpose(1, 2);
+  }
+  return {q, k, with_v ? v : torch::Tensor()};
 }
 
 // Two-source flux DoubleStreamBlock variant: txt_qkv [B,S_a,3HD] + img_qkv
@@ -1237,6 +1268,45 @@ torch::Tensor rms_mod(torch::Tensor x, torch::Tensor scale, torch::Tensor shift,
       [enc setBytes:&Smu length:sizeof(uint)  atIndex:5];
       [enc setBytes:&Cu  length:sizeof(uint)  atIndex:6];
       [enc setBytes:&ef  length:sizeof(float) atIndex:7];
+      [enc setBytes:&Pu  length:sizeof(uint)  atIndex:8];
+      [enc dispatchThreadgroups:MTLSizeMake((NSUInteger)(B * S), 1, 1)
+          threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+    }
+  });
+  return out;
+}
+
+// rms_mod with precomputed fp32 row scales inv [B,S,1] (see rms_mod_inv_bf16).
+torch::Tensor rms_mod_inv(torch::Tensor x, torch::Tensor inv, torch::Tensor scale,
+                          torch::Tensor shift, int64_t ppf) {
+  TORCH_CHECK(x.is_mps() && x.scalar_type() == torch::kBFloat16 && x.dim() == 3
+              && x.is_contiguous(), "x must be contiguous bf16 [B,S,C] on mps");
+  const int64_t B = x.size(0), S = x.size(1), C = x.size(2);
+  if (ppf <= 0) ppf = 1;
+  TORCH_CHECK(inv.is_mps() && inv.scalar_type() == torch::kFloat
+              && inv.numel() == B * S, "inv must be fp32 [B,S,1]");
+  TORCH_CHECK(scale.dim() == 3 && scale.sizes() == shift.sizes()
+              && scale.size(0) == B && scale.size(2) == C
+              && (scale.size(1) == 1 || scale.size(1) * ppf == S),
+              "scale/shift must be [B,1,C] or [B,S/ppf,C]");
+  TORCH_CHECK(scale.scalar_type() == torch::kBFloat16
+              && shift.scalar_type() == torch::kBFloat16, "scale/shift must be bf16");
+  auto sc = scale.contiguous();
+  auto sh = shift.contiguous();
+  auto invc = inv.contiguous();
+  auto out = torch::empty_like(x);
+  auto a = enc_args({x, invc, sc, sh, out});
+  id<MTLComputePipelineState> p = pso_named(@"rms_mod_inv_bf16");
+  MPSStream* stream = getCurrentMPSStream();
+  uint Su = (uint)S, Smu = (uint)sc.size(1), Cu = (uint)C, Pu = (uint)ppf;
+  dispatch_sync(stream->queue(), ^(){
+    @autoreleasepool {
+      id<MTLComputeCommandEncoder> enc = stream->commandEncoder();
+      [enc setComputePipelineState:p];
+      for (int i = 0; i < a.nbuf; i++) [enc setBuffer:a.bufs[i] offset:a.offs[i] atIndex:i];
+      [enc setBytes:&Su  length:sizeof(uint)  atIndex:5];
+      [enc setBytes:&Smu length:sizeof(uint)  atIndex:6];
+      [enc setBytes:&Cu  length:sizeof(uint)  atIndex:7];
       [enc setBytes:&Pu  length:sizeof(uint)  atIndex:8];
       [enc dispatchThreadgroups:MTLSizeMake((NSUInteger)(B * S), 1, 1)
           threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
@@ -1790,7 +1860,10 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("rope_qk", &rope_qk,
         "RoPE on attention-layout q/k [B,H,S,D] (bf16, MPS; flux apply_rope semantics)");
   m.def("qkv_norm_rope", &qkv_norm_rope,
-        "Fused qkv split + QK RMSNorm + RoPE + head transpose (bf16, MPS)");
+        "Fused qkv split + QK RMSNorm + RoPE + head transpose (bf16, MPS)",
+        py::arg("qkv"), py::arg("freqs"), py::arg("qw"), py::arg("kw"),
+        py::arg("Hq"), py::arg("Hkv"), py::arg("D"), py::arg("eps_q"),
+        py::arg("eps_k"), py::arg("tok_major") = false, py::arg("with_v") = true);
   m.def("qkv2_norm_rope", &qkv2_norm_rope,
         "Fused two-source (txt+img) qkv split + QK RMSNorm + RoPE + seq concat (bf16, MPS)");
   m.def("qkv_norm_rope_sh", &qkv_norm_rope_sh,
@@ -1799,6 +1872,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
         "Fused three-source GQA q/k/v + Krea2 QK RMSNorm + RoPE, native head counts (bf16, MPS)");
   m.def("rope_split", &rope_split,
         "LTX split-RoPE, one pass, strided per-head cos/sin (bf16, MPS)");
+  m.def("rms_mod_inv", &rms_mod_inv,
+        "LTX (1+scale)+shift modulate on x*inv with torch-computed row scales (bf16, MPS)");
   m.def("rms_mod", &rms_mod,
         "LTX fused no-weight RMSNorm + (1+scale)+shift modulate (bf16, MPS)");
   m.def("norm_modulate", &norm_modulate,

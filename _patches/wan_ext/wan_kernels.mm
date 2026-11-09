@@ -50,6 +50,38 @@ inline bfloat dt_rte_bfloat(float f) {
 }
 #define RTE dt_rte_@DTN@
 
+// Sum of squares exactly as PyTorch 2.14/2.15 MPS F.rms_norm(x, weight) computes
+// it (the MLX-derived rms_norm / rms_norm_looped kernels): a virtual threadgroup
+// of VT lanes (1024 when D > 4096, else 32*ceil(ceil(D/4)/32)), each summing 4
+// contiguous squares per stride of 4*VT, simd_sum per 32 lanes, then simd_sum of
+// the up-to-32 group partials (zeros elsewhere). The real threadgroup (nsg
+// simdgroups) emulates the virtual lanes group by group; simd_sum is
+// deterministic for identical lane values, so the fp32 total is bit-identical.
+// Native then normalizes as bf16((x * rsqrt(total / D + eps)) * w), one rounding.
+// All threads of the threadgroup must call it; it returns the total to all.
+template <typename P>
+inline float torch_rms_sumsq(P row, uint D, ushort lid, ushort lane, ushort sg,
+                             ushort nsg, threadgroup float* sums) {
+  const uint VT = D > 4096u ? 1024u : 32u * ((((D + 3u) >> 2) + 31u) >> 5);
+  const uint groups = VT >> 5;
+  if (lid < 32) sums[lid] = 0.0f;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  for (uint g = sg; g < groups; g += nsg) {
+    const uint vt = (g << 5) + lane;
+    float acc = 0.0f;
+    for (uint r = 0; r < D; r += VT * 4u) {
+      for (uint i = 0; i < 4u; ++i) {
+        const uint d = r + vt * 4u + i;
+        if (d < D) { const float v = float(row[d]); acc += v * v; }
+      }
+    }
+    acc = simd_sum(acc);
+    if (lane == 0) sums[g] = acc;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  return simd_sum(sums[lane]);
+}
+
 // LayerNorm (no affine) + modulate: out = shift + ln(x) * (1 + scale),
 // shift/scale in per-frame rows [B, F, C] with ppf tokens per frame.
 kernel void ln_mod(
@@ -62,6 +94,7 @@ kernel void ln_mod(
     constant uint&  C    [[buffer(6)]],
     constant float& eps  [[buffer(7)]],
     constant uint&  PPF  [[buffer(8)]],
+    constant uint&  PRE  [[buffer(9)]],     // 1: x is already stock's LayerNorm output
     uint  tgid      [[threadgroup_position_in_grid]],
     ushort lid      [[thread_index_in_threadgroup]],
     ushort simd_lane [[thread_index_in_simdgroup]],
@@ -71,7 +104,17 @@ kernel void ln_mod(
   const uint l = tgid % L;
   const uint f = (F == 1u) ? 0u : min(l / PPF, F - 1u);
   const device @DT@* row = x + (ulong)tgid * C;
-
+  const device @DT@* sh = shift + ((ulong)b * F + f) * C;
+  const device @DT@* sc = scale + ((ulong)b * F + f) * C;
+  device @DT@* o = out + (ulong)tgid * C;
+  if (PRE != 0u) {
+    // torch.addcmul(shift, h, 1 + scale): fp32 math, one rounding.
+    for (uint d = lid; d < C; d += 256) {
+      @DT@ s1v = RTE(1.0f + float(sc[d]));
+      o[d] = RTE(float(sh[d]) + float(row[d]) * float(s1v));
+    }
+    return;
+  }
   float s1 = 0.0f, s2 = 0.0f;
   for (uint d = lid; d < C; d += 256) {
     float v = float(row[d]);
@@ -86,10 +129,6 @@ kernel void ln_mod(
   const float mean = precise::divide(t1, float(C));
   const float var = precise::divide(t2, float(C)) - mean * mean;
   const float inv = precise::rsqrt(max(var, 0.0f) + eps);
-
-  const device @DT@* sh = shift + ((ulong)b * F + f) * C;
-  const device @DT@* sc = scale + ((ulong)b * F + f) * C;
-  device @DT@* o = out + (ulong)tgid * C;
   for (uint d = lid; d < C; d += 256) {
     @DT@ h = RTE((float(row[d]) - mean) * inv);          // LN output rounding
     @DT@ s1v = RTE(1.0f + float(sc[d]));                 // (1 + scale)
@@ -110,6 +149,7 @@ kernel void rms_rope_wide(
     constant uint&  D    [[buffer(6)]],
     constant float& eps  [[buffer(7)]],
     constant uint&  mode [[buffer(8)]],
+    constant uint&  tok  [[buffer(9)]],     // 1: write [B, S, H*D] (stock layout)
     uint  tgid      [[threadgroup_position_in_grid]],
     ushort lid      [[thread_index_in_threadgroup]],
     ushort simd_lane [[thread_index_in_simdgroup]],
@@ -121,18 +161,9 @@ kernel void rms_rope_wide(
   const device @DT@* row = xin + (ulong)tgid * C;
 
   float inv = 1.0f;
+  threadgroup float tg[32];
   if (mode >= 1u) {
-    float ss = 0.0f;
-    for (uint d = lid; d < C; d += 256) {
-      float v = float(row[d]);
-      ss += v * v;
-    }
-    ss = simd_sum(ss);
-    threadgroup float tg[8];
-    if (simd_lane == 0) tg[simd_id] = ss;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    float tot = 0.0f;
-    for (ushort i = 0; i < 8; i++) tot += tg[i];
+    const float tot = torch_rms_sumsq(row, C, lid, simd_lane, simd_id, 8, tg);
     inv = precise::rsqrt(precise::divide(tot, float(C)) + eps);
   }
 
@@ -143,9 +174,8 @@ kernel void rms_rope_wide(
     if (mode == 0u) {
       y = float(row[d]);
     } else {
-      // F.rms_norm: fp32 normalize -> dtype round -> dtype weight multiply
-      @DT@ n0 = RTE(float(row[d]) * inv);
-      y = float(RTE(float(n0) * float(w[d])));
+      // Native F.rms_norm (torch >= 2.14): one rounding of (x * inv) * w.
+      y = float(RTE((float(row[d]) * inv) * float(w[d])));
     }
     if (mode == 2u) {
       // flux apply_rope1 pairs (2i, 2i+1) within the head
@@ -153,16 +183,18 @@ kernel void rms_rope_wide(
       const uint j = c & 1u;
       const uint cp = (j == 0u) ? d + 1u : d - 1u;   // partner column
       float py;
-      {
-        @DT@ pn0 = RTE(float(row[cp]) * inv);
-        py = float(RTE(float(pn0) * float(w[cp])));
-      }
+      py = float(RTE((float(row[cp]) * inv) * float(w[cp])));
       const device float* fptr = freqs + ((ulong)s * (D >> 1) + i) * 4u + j * 2u;
       const float x0 = (j == 0u) ? y : py;
       const float x1 = (j == 0u) ? py : y;
-      y = fptr[0] * x0 + fptr[1] * x1;
+      {
+        // Kitchen eager apply_rope1: each fp32 product rounded, then the sum.
+#pragma clang fp contract(off)
+        y = fptr[0] * x0 + fptr[1] * x1;
+      }
     }
-    out[(((ulong)b * H + h) * S + s) * D + c] = RTE(y);
+    if (tok != 0u) out[(ulong)tgid * C + d] = RTE(y);
+    else out[(((ulong)b * H + h) * S + s) * D + c] = RTE(y);
   }
 }
 
@@ -378,8 +410,9 @@ static Enc enc_of(std::initializer_list<torch::Tensor> ts) {
 }
 
 // x [B,L,C]; shift/scale [B,F,C] with ppf tokens per frame.
+// prenormed: x already holds stock's LayerNorm output; only modulate.
 torch::Tensor ln_mod(torch::Tensor x, torch::Tensor shift, torch::Tensor scale,
-                     double eps, int64_t ppf) {
+                     double eps, int64_t ppf, bool prenormed) {
   TORCH_CHECK(x.is_mps() && x.dim() == 3 && x.is_contiguous(), "x must be contiguous [B,L,C]");
   const bool h = half_io_of(x);
   const int64_t B = x.size(0), L = x.size(1), C = x.size(2);
@@ -393,6 +426,7 @@ torch::Tensor ln_mod(torch::Tensor x, torch::Tensor shift, torch::Tensor scale,
   id<MTLComputePipelineState> p = pso_for("ln_mod", h);
   MPSStream* stream = getCurrentMPSStream();
   uint Lu = (uint)L, Fu = (uint)sh.size(1), Cu = (uint)C, Pu = (uint)ppf;
+  uint Pre = prenormed ? 1u : 0u;
   float ef = (float)eps;
   dispatch_sync(stream->queue(), ^(){
     @autoreleasepool {
@@ -404,6 +438,7 @@ torch::Tensor ln_mod(torch::Tensor x, torch::Tensor shift, torch::Tensor scale,
       [enc setBytes:&Cu length:sizeof(uint) atIndex:6];
       [enc setBytes:&ef length:sizeof(float) atIndex:7];
       [enc setBytes:&Pu length:sizeof(uint) atIndex:8];
+      [enc setBytes:&Pre length:sizeof(uint) atIndex:9];
       [enc dispatchThreadgroups:MTLSizeMake((NSUInteger)(B * L), 1, 1)
           threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
     }
@@ -412,8 +447,9 @@ torch::Tensor ln_mod(torch::Tensor x, torch::Tensor shift, torch::Tensor scale,
 }
 
 // x [B,S,H*D] -> [B,H,S,D]; mode 0=relayout, 1=+wide rms, 2=+rope.
+// tok_major: output [B,S,H*D] (the layout stock Wan hands attention).
 torch::Tensor rms_rope_wide(torch::Tensor x, torch::Tensor w, torch::Tensor freqs,
-                            int64_t H, int64_t mode, double eps) {
+                            int64_t H, int64_t mode, double eps, bool tok_major) {
   TORCH_CHECK(x.is_mps() && x.dim() == 3 && x.is_contiguous(), "x must be contiguous [B,S,C]");
   const bool h = half_io_of(x);
   const int64_t B = x.size(0), S = x.size(1), C = x.size(2);
@@ -428,13 +464,15 @@ torch::Tensor rms_rope_wide(torch::Tensor x, torch::Tensor w, torch::Tensor freq
                 && freqs.numel() == S * (D / 2) * 4, "freqs must be [S,D/2,2,2] fp32");
     TORCH_CHECK(D % 2 == 0, "D must be even for rope");
   }
-  auto out = torch::empty({B, H, S, D}, x.options());
+  auto out = tok_major ? torch::empty({B, S, C}, x.options())
+                       : torch::empty({B, H, S, D}, x.options());
   auto wa = (mode >= 1) ? w : x;          // dummy binding for mode 0
   auto fa = (mode == 2) ? freqs : torch::empty({1}, x.options().dtype(torch::kFloat));
   auto a = enc_of({x, wa, fa, out});
   id<MTLComputePipelineState> p = pso_for("rms_rope_wide", h);
   MPSStream* stream = getCurrentMPSStream();
   uint Su = (uint)S, Hu = (uint)H, Du = (uint)D, Mu = (uint)mode;
+  uint Tu = tok_major ? 1u : 0u;
   float ef = (float)eps;
   dispatch_sync(stream->queue(), ^(){
     @autoreleasepool {
@@ -446,6 +484,7 @@ torch::Tensor rms_rope_wide(torch::Tensor x, torch::Tensor w, torch::Tensor freq
       [enc setBytes:&Du length:sizeof(uint) atIndex:6];
       [enc setBytes:&ef length:sizeof(float) atIndex:7];
       [enc setBytes:&Mu length:sizeof(uint) atIndex:8];
+      [enc setBytes:&Tu length:sizeof(uint) atIndex:9];
       [enc dispatchThreadgroups:MTLSizeMake((NSUInteger)(B * S), 1, 1)
           threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
     }
@@ -568,9 +607,13 @@ torch::Tensor fold_taps(torch::Tensor x, torch::Tensor cache,
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("ln_mod", &ln_mod,
-        "LayerNorm(no-affine) + (1+scale)+shift with per-frame rows (fp16/bf16, MPS)");
+        "LayerNorm(no-affine) + (1+scale)+shift with per-frame rows (fp16/bf16, MPS)",
+        py::arg("x"), py::arg("shift"), py::arg("scale"), py::arg("eps"), py::arg("ppf"),
+        py::arg("prenormed") = false);
   m.def("rms_rope_wide", &rms_rope_wide,
-        "Wide weighted RMSNorm + optional flux RoPE -> [B,H,S,D] (fp16/bf16, MPS)");
+        "Wide weighted RMSNorm + optional flux RoPE -> [B,H,S,D] (fp16/bf16, MPS)",
+        py::arg("x"), py::arg("w"), py::arg("freqs"), py::arg("H"), py::arg("mode"),
+        py::arg("eps"), py::arg("tok_major") = false);
   m.def("addcmul_rows", &addcmul_rows,
         "x + y*gate with per-frame gate rows (fp16/bf16, MPS)");
   m.def("chan_rms", &chan_rms,

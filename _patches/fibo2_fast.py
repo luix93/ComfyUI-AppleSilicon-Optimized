@@ -1,6 +1,7 @@
 """Exact Fibo 2.0 sampling routes for PyTorch 2.14.1 MPS (tile32 attention: M5+).
 
-Byte-identical to the pack's previous Fibo 2.0 output:
+Byte-identical to stock ComfyUI's Fibo 2.0 path (fibo2_fast, lumina_attn_fast
+and rope_fast disabled), checked end to end on November 9, 2026:
 
 - Joined CFG rows (ASFP8_FIBO2_CFG_JOIN): when the positive and negative
   prompts give the same gist count, both branches run as one batch-2 forward.

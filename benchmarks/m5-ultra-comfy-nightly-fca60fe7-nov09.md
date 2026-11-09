@@ -18,6 +18,11 @@ PyTorch 2.14+ rounding, and the DiT fast path is byte-identical to the
 upstream DiT path. That fix intentionally changes H3's output bytes; see
 [H3 norm and RoPE rounding](#h3-norm-and-rope-rounding).
 
+An audit against stock then found six more DiT fusions off ComfyUI's own path.
+They were fixed too: Z-Image, Flux.2, Ideogram 4, Krea2, LTX, Wan and Fibo 2.0
+now equal their stock references end to end. See
+[DiT routes made stock-exact](#dit-routes-made-stock-exact).
+
 ## Tested source and method
 
 - **Core:** master `fca60fe7` (`v0.44.0-33`, November 9), which adds RelayVSR
@@ -194,11 +199,9 @@ What this means:
 - **Over 4–20 sampling steps a per-op ULP difference grows into a different
   but comparable render,** hence 20–28 dB rather than near-identical output.
   The VAE-only convolution change stays at 40 dB.
-- **Not yet established:** which kernel in each DiT module causes the
-  difference. Several of them share the dit_ext norm kernels that rounded
-  like PyTorch 2.13 (the H3 bug above), but that cause is not verified for
-  these models.
 - **The README numerics policy now lists both groups.**
+
+The six DiT rows were fixed the same day; see the next section.
 
 Harness: `diagnostics/comfy-nightly-exactness-audit/`:
 
@@ -206,6 +209,65 @@ Harness: `diagnostics/comfy-nightly-exactness-audit/`:
 - `cmp_bisect.py` compares the single-module runs;
 - its family runners keep explicit `--env` overrides, which the regression
   runners strip.
+
+## DiT routes made stock-exact
+
+Each DiT fusion was probed one block at a time: the stock ComfyUI block class at
+production size with random weights, the attention router installed as in
+production, stock forward against fast forward. That located the causes:
+
+| Cause | Affected |
+|---|---|
+| Norm kernels rounded like PyTorch 2.13: normalize, round, then weight multiply, with their own reduction order | Z-Image, Flux.2, Ideogram 4 (block glue), Krea2, Wan, Fibo 2.0 |
+| `F.rms_norm(eps=None)` behaves as eps=0 on MPS; the kernels used BF16 epsilon | Flux.2 Q/K norms |
+| Stock Z-Image passes float32 epsilon for unset Q/K norm eps | Z-Image |
+| The Metal compiler FMA-contracts `f0·x0 + f1·x1` even in safe math mode; Kitchen's eager RoPE rounds each fp32 product | every interleaved-RoPE kernel |
+| SDPA's output bytes depend on the input strides; the fusions handed attention contiguous tensors where stock hands views | Z-Image, Flux.2 single block (v), Wan |
+| Block glue written for older ComfyUI (`addcmul` modulate and residual where stock now runs Kitchen `adaln` and a separate gate product) | Flux.2 |
+| No-weight `F.rms_norm` is ATen's composite (`pow(2).mean()`), and MPS LayerNorm has its own reduction; neither can be reproduced in a kernel | LTX, Wan |
+
+The fixes:
+
+- The norm kernels use the shared `torch_rms_sumsq` reduction and round once.
+- The default eps is measured once on the runtime.
+- RoPE expressions sit under `#pragma clang fp contract(off)`.
+- Each fusion hands attention stock's layout. `qkv_norm_rope` gained
+  token-major output and a skip-v option; `rms_rope_wide` gained token-major
+  output.
+- Flux.2 runs stock's own block sequence around the fused Q/K preparation.
+- LTX computes the row scale with the composite's torch ops, and the kernel
+  fuses the per-frame modulate.
+- Wan calls stock's LayerNorm modules, and the kernel fuses the per-frame
+  modulate.
+- `rope_fast` takes only contiguous inputs, where the output layout matches.
+
+Block probes are byte-identical on PyTorch 2.15.0 and 2.14.1 (Flux.2 at head
+dims 128 and 64, Wan at widths 5120 and 3072 with uneven frame tails, Krea2
+at 4608 and 8192 tokens, Fibo 2.0 at three sequence lengths). Krea2's native
+GQA attention is byte-equal to stock's repeated heads.
+
+End to end, each workflow was rerun with defaults and against a stock
+reference on this core. For LTX and Wan the reference disables only the DiT
+module, because their VAE convolution modules feed the sampler (the latent
+upscaler and the image-to-video conditioning).
+
+| Workflow | Reference | Same bytes | Sampling loop before → after (s) | Stock loop (s) |
+|---|---|---|---:|---:|
+| Z-Image Turbo | `lumina_attn_fast,rope_fast,vae_slice_attn_mps` off | 5/5 | 3.29 → 3.29 | 4.01 |
+| Flux.2 Klein T2I | `flux_attn_fast,rope_fast,vae_slice_attn_mps` off | 9/9 | 2.19 → 2.29 | 2.61 |
+| Ideogram 4 | `ideogram_fast,rope_fast` off | 9/9 | 17.32 → 17.33 | 25.32 |
+| Krea2 1024² | `krea2_attn_fast,krea2_ffn_pair,rope_fast` off | 4/4 | 5.84 → 5.84 | 7.41 |
+| LTX 2.5 | `ltx_fast` off | 21/21 | 9.74 / 14.40 → 10.17 / 14.80 | 11.24 / 16.68 |
+| Wan 2.2 Turbo | `wan_fast` off | 19/19 | 14.07 / 14.11 → 14.09 / 13.97 | 14.97 / 14.96 |
+| Fibo 2.0 Dev T2I | `fibo2_fast,lumina_attn_fast,rope_fast` off | 8/8 | — → 30.87 | 41.69 |
+
+A browser tab used up to 18% of the GPU during these runs; Flux.2's stock arm
+also moved 1.6%, so its real cost is about 3%. LTX pays about 4% for the
+torch-computed row scale. The Wan/LTX VAE convolution modules remain the
+documented accumulation-order changes.
+
+Probes: `diagnostics/dit-stock-parity/`. Guard: `tests/test_dit_stock_parity.py`
+and the byte-equal Flux block tests.
 
 ## Data
 

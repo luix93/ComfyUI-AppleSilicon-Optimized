@@ -280,3 +280,31 @@ def decode_fp8_as(t, out_dtype):
     if native_fp8_cast_ok(t.dtype, t.device, out_dtype):
         return decode_fp8(t, out_dtype)
     return decode_fp8(t).to(out_dtype)
+
+
+_RMS_DEFAULT_EPS = {}
+
+
+def native_rms_norm_default_eps(device, dtype):
+    """The eps F.rms_norm(..., eps=None) actually applies on this runtime.
+
+    Model RMSNorm modules built without eps pass None. The documented default
+    is the compute type's machine epsilon, but MPS has behaved as eps=0. A
+    kernel that replaces such a norm must use whichever value the installed
+    PyTorch applies, so measure it once on inputs small enough for eps to
+    matter. Returns None when neither candidate reproduces native bytes.
+    """
+    key = (str(device), dtype)
+    if key not in _RMS_DEFAULT_EPS:
+        g = torch.Generator().manual_seed(0)
+        x = (torch.randn(256, 128, generator=g) * 1e-3).to(device, dtype)
+        w = (1 + 0.1 * torch.randn(128, generator=g)).to(device, dtype)
+        f = torch.nn.functional.rms_norm
+        ref = f(x, (128,), w, eps=None)
+        found = None
+        for eps in (0.0, float(torch.finfo(torch.float32).eps)):
+            if torch.equal(f(x, (128,), w, eps=eps), ref):
+                found = eps
+                break
+        _RMS_DEFAULT_EPS[key] = found
+    return _RMS_DEFAULT_EPS[key]

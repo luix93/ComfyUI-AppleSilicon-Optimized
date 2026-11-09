@@ -15,9 +15,11 @@ unfused eager ops; attention is ~2% at 512^2). The two dominant chains:
     expand().reshape()). The rms_mod kernel fuses norm+modulate in one pass
     and indexes the per-frame rows directly — the expansion never happens.
 
-Numerics: kernels mirror the eager rounding chains op-by-op (fp32 math,
-bf16_rte at each eager store point) — exact-or-1ulp. Gates, attention,
-linears, and the cross-attention adaln path stay eager.
+Numerics: byte-identical to stock. Native no-weight rms_norm on MPS is ATen's
+composite, so the row scale is computed with its exact torch ops; the kernel
+fuses the rest of the chain with eager's rounding at each store (checked once
+per process against native). Gates, attention, linears and the cross-attention
+adaln path stay eager.
 
 Guarded per call: non-MPS, non-bf16, interleaved rope, or unexpected shapes
 fall back to the originals. Kill switch: ASFP8_LTX_FAST=0 (under
@@ -86,8 +88,40 @@ def _ada_rows(table, bsz, ts, idx, CT):
     return vals, 1
 
 
+_composite = None
+
+
+def _norm_is_composite():
+    """True when native no-weight F.rms_norm is ATen's composite on this build.
+
+    Stock LTX norms carry no weight; on MPS that dispatches to the composite
+    fp32 upcast -> pow(2).mean() -> rsqrt -> mul, whose mean reduction only
+    torch itself reproduces. Checked once on a tensor wide enough for the
+    fused kernel's different reduction to show.
+    """
+    global _composite
+    if _composite is None:
+        g = torch.Generator().manual_seed(0)
+        x = (torch.randn(2048, 4096, generator=g) * 3).to("mps", torch.bfloat16)
+        ref = torch.nn.functional.rms_norm(x, (4096,), eps=1e-6)
+        _composite = torch.equal(_kernel.rms_mod_inv(
+            x.unsqueeze(0), _row_inv(x.unsqueeze(0)),
+            torch.zeros(1, 1, 4096, device="mps", dtype=torch.bfloat16),
+            torch.zeros(1, 1, 4096, device="mps", dtype=torch.bfloat16), 1)[0], ref)
+        if not _composite:
+            sys.stderr.write(f"{TAG} native rms_norm is not the composite on this "
+                             "PyTorch; LTX block fusion stays off.\n")
+    return _composite
+
+
+def _row_inv(x, eps=1e-6):
+    # ATen composite rms_norm: rsqrt(x.float().pow(2).mean(-1, keepdim) + eps).
+    return torch.rsqrt(x.float().pow(2).mean(-1, keepdim=True).add_(eps))
+
+
 def _rm(x, scale, shift, ppf):
-    return _kernel.rms_mod(x.contiguous(), scale, shift, 1e-6, ppf)
+    x = x.contiguous()
+    return _kernel.rms_mod_inv(x, _row_inv(x), scale, shift, ppf)
 
 
 def _fast_av_block_forward(self, x, v_context=None, a_context=None, attention_mask=None,
@@ -106,6 +140,7 @@ def _fast_av_block_forward(self, x, v_context=None, a_context=None, attention_ma
         and vx.device.type == "mps"
         and vx.dtype == torch.bfloat16
         and (ax is None or ax.numel() == 0 or ax.dtype == torch.bfloat16)
+        and hasattr(K, "rms_mod_inv") and _norm_is_composite()
     )
     if not ok:
         return _orig_block_forward(self, x, v_context=v_context, a_context=a_context,
