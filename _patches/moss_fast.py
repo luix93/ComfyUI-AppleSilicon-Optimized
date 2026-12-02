@@ -51,6 +51,10 @@ _OPS_HASHES = {
     # ComfyUI fca60fe7: CombinedLinear for INT8-quantized Llama/Qwen3.5 projections; uncombined
     # modules (MOSS) and the linear_input_act / cast paths are unchanged.
     'dbabc61efaa676a6847aa624389e0e2a658d1713ae19439c79f0dd158e69814a',
+    # ComfyUI v0.47.1: VBAR pin tracking (modules with `_v` only), w3/w5 formats, CombinedLinear
+    # prefetch check and plain input dtype for quantized inputs; uncombined linear_input_act,
+    # _eager_input_act and the non-VBAR cast path are unchanged.
+    'fea8afe85306f4e6d5332ad85854c71a5ac9fd74de1aee3195da8ea176de6e5d',
 }
 _BLOCK_HASH = 'c6f63b080fee07147e43608d17b499f3adf7ada81c600b9d65f6b61f23e56998'
 _MODEL_HASH = 'c70010e9e51ef21ddd5396ed971c68d6c0c225525cf3ae7cebb79d1071c7f22f'
@@ -704,7 +708,9 @@ def install():
         return
     try:
         # 0.2.41 adds window_attention/memmove and CUDA kernels; eager RoPE/AdaLN unchanged.
-        if version('comfy-kitchen') not in ('0.2.38', '0.2.39', '0.2.40', '0.2.41'):
+        # 0.2.42 changes CUDA/HIP kernels, sol_attn key lengths and HIP-only tiled INT8 weights;
+        # the eager RoPE/AdaLN sources are byte-identical (hash-checked below).
+        if version('comfy-kitchen') not in ('0.2.38', '0.2.39', '0.2.40', '0.2.41', '0.2.42'):
             return
         import comfy.ldm.moss_image.model as m
         import comfy.ops as ops

@@ -60,7 +60,22 @@ gives equal timings. 2.15 adds two gains: FP8 weight decode through the new
 native MPS cast (2.3–44× faster, same bytes) and YuE2 about 7% faster. See the
 [PyTorch 2.15 report](benchmarks/m5-ultra-torch215-nov09.md).
 
-**Latest nightly check: ComfyUI master `fca60fe7`** (November 9, RelayVSR core),
+**Latest core check: ComfyUI v0.47.1** (December 2), with **PyTorch 2.15.0 /
+Kitchen 0.2.42 / frontend 1.59.15**. All 35 cases repeat their bytes, the core
+changes no tested output, and 13 stock-reference cases equal stock ComfyUI on
+this core. The suite was also timed on v0.47.1 without the pack in the same
+session: [patched vs unpatched](benchmarks/m5-ultra-comfy0471-dec02.md#unpatched-comfyui-on-this-core).
+Three guards closed on the new core and were reopened after review,
+each byte-identical to its closed run:
+- Kitchen 0.2.42 admitted for Flux.3 and MOSS.
+- New `ops.py` and `llama.py` sources admitted (MOSS direct FFN, YuE2 RoPE).
+
+Timings match November 9 except long jobs, which ran 2–7% slower from heat
+soak on the test machine; the previous core shows the same in the same
+session. RelayVSR and the image-to-3D workflows reproduce their reference
+bytes. See the [v0.47.1 report](benchmarks/m5-ultra-comfy0471-dec02.md).
+
+**Previous nightly check: ComfyUI master `fca60fe7`** (November 9, RelayVSR core),
 with **PyTorch 2.15.0 / Kitchen 0.2.41 / frontend 1.58.5**. All 35 cases are
 byte-identical to v0.44.2 on the same torch. Five routes stood down on the new
 core and were repaired, each byte-identical to its unrepaired run:
@@ -229,7 +244,7 @@ acceleration. [Regression results and scope](benchmarks/m5-ultra-comfy0432-nov01
 
 | Configuration | Validation status |
 |---|---|
-| M5 Ultra, 80 GPU cores / 256 GB, macOS 27, **PyTorch 2.15.0 + torchvision 0.29.2 (default)** | [35-case check](benchmarks/m5-ultra-torch215-nov09.md) on ComfyUI v0.44.2: every build-gated route byte-exact against PyTorch's own path on 2.15, timings equal to 2.14.1 in a same-session A/B. [Nightly `fca60fe7`](benchmarks/m5-ultra-comfy-nightly-fca60fe7-nov09.md) with Kitchen 0.2.41: byte-identical to v0.44.2, timings in line after its guard repairs. Bytes differ from 2.14.1 where 2.15 changed native ops (single-row linear, softmax, BF16/FP16 `addcmul`/`var`). |
+| M5 Ultra, 80 GPU cores / 256 GB, macOS 27, **PyTorch 2.15.0 + torchvision 0.29.2 (default)** | [35-case check](benchmarks/m5-ultra-torch215-nov09.md) on ComfyUI v0.44.2: every build-gated route byte-exact against PyTorch's own path on 2.15, timings equal to 2.14.1 in a same-session A/B. [Nightly `fca60fe7`](benchmarks/m5-ultra-comfy-nightly-fca60fe7-nov09.md) with Kitchen 0.2.41: byte-identical to v0.44.2, timings in line after its guard repairs. [v0.47.1](benchmarks/m5-ultra-comfy0471-dec02.md) with Kitchen 0.2.42 (December 2): no output change from the core, 13 stock-reference cases equal stock. Bytes differ from 2.14.1 where 2.15 changed native ops (single-row linear, softmax, BF16/FP16 `addcmul`/`var`). |
 | M5 Ultra, PyTorch 2.14.1 + torchvision 0.29.1 (Python 3.10 default; reviewed) | Stock/optimized benchmarks use `v0.39.0-33-g1d2ea294`, Flux.3/preprocessing on v0.41.2 and MOSS on core `7a283320`. Latest [two-run regression](benchmarks/m5-ultra-comfy0442-nov08.md): ComfyUI v0.44.2, Kitchen 0.2.40, byte-identical to the [v0.43.2 timing run](benchmarks/m5-ultra-comfy0432-nov01.md); see their input and numerical scope. |
 | PyTorch 2.14.0 + torchvision 0.29.0 | Reviewed build retained by setup; earlier workflow evidence is linked in the reports. |
 | M5 Max | Tested in earlier optimization work. The latest regression and current performance table use M5 Ultra; the current release stack was not retested on a Max. |
@@ -246,6 +261,22 @@ geometry. A model loading successfully does not prove that its fast path ran.
 **Table updated 2026-11-01 · 256 GB unified memory · macOS 27.0 · PyTorch 2.14.1** (PyTorch 2.15.0 matches these timings; YuE2 is about 7% faster)
 
 **Latest changes.** The Fibo and MOSS rows in the table below are measured with these changes; the other figures are incremental comparisons:
+
+- **Pixal3D / Trellis 2 image-to-3D (nightly `fca60fe7`+, new):** the
+  multi-view workflow crashed on MPS in stock ComfyUI and now completes in
+  **118.5 s**. Single-view Pixal3D runs in **172.7 → 72.1 s (2.40×)** and
+  Trellis 2 in **299.3 → 118.1 s (2.53×)**. The fixes: a 2³²-element stride in
+  `grid_sample`, PyTorch's MPS `bincount` (27 s per call on 6.3 M voxels), and
+  the bake nodes' ray casting, UV rasterizer and voxel search, now exact Metal
+  kernels. Every deterministic node matches stock byte for byte.
+  [Report](benchmarks/m5-ultra-pixal3d-nov13.md)
+- **RelayVSR video upscaling (nightly `fca60fe7`+, new):** a 294-frame
+  864×480 clip runs ×2 in **48.3 → 25.4 s (1.90×)** and ×4 in
+  **227.3 → 91.2 s (2.49×)**, byte-identical to stock ComfyUI. Kitchen's
+  window attention runs as cached, batched tiles through PyTorch's MPP kernel
+  with a bit-packed mask and fully masked blocks skipped. The keyframe DiT keeps
+  ComfyUI's INT8 W8A16 path, which is faster here than the pack's W8A8.
+  [Report](benchmarks/m5-ultra-relayvsr-nov09.md)
 
 - **ComfyUI v0.44.2 (stable):** every case matches the v0.43.2 bytes. The H3
   VAE fast path now follows upstream's split attention API. Without that repair
@@ -287,7 +318,7 @@ not a comparison across different ComfyUI versions.
 - Established model pairs: `v0.39.0-33-g1d2ea294`, including later kernel follow-ups.
 - Flux.3 and preprocessing pairs: **v0.41.2 / Kitchen 0.2.37**.
 - MOSS and Fibo 2.0 pairs: measured 2026-10-23 on **core `7a283320` (`v0.42.0-19`) / Kitchen 0.2.39**.
-- Latest regression (last column): **ComfyUI v0.43.2 / Kitchen 0.2.40**, 2026-11-01. ComfyUI v0.44.2 (2026-11-08) reproduces these bytes, with timings in line. All use **PyTorch 2.14.1**. On PyTorch 2.15.0 (2026-11-09), timings are equal and each route is exact against 2.15's own path; output bytes differ from 2.14.1 where 2.15 changed native ops. Nightly `fca60fe7` (2026-11-09) reproduces the 2.15 bytes and timings.
+- Latest regression (last column): **ComfyUI v0.43.2 / Kitchen 0.2.40**, 2026-11-01. ComfyUI v0.44.2 (2026-11-08) reproduces these bytes, with timings in line. All use **PyTorch 2.14.1**. On PyTorch 2.15.0 (2026-11-09), timings are equal and each route is exact against 2.15's own path; output bytes differ from 2.14.1 where 2.15 changed native ops. Nightly `fca60fe7` (2026-11-09) reproduces the 2.15 bytes and timings. v0.47.1 (2026-12-02, Kitchen 0.2.42) changes no output; since the November 9 stock-parity fix, Flux.2 and LTX run about 3–5% slower than this column and equal stock's bytes.
 
 <!-- Canonical current benchmark table: update the date, measurements and linked report together after validated runs. -->
 
@@ -322,6 +353,11 @@ not a comparison across different ComfyUI versions.
 | Fibo 2.0 Edit Turbo INT8, 1024×1024 reference / 4 steps | 16.19 s | **6.61 s** | **2.45×** | 6.32 s⁵ |
 | SeedVR2 7B INT8 video, 416×736 → 832×1472 / 120 frames | Not measured | **124.66 s** | — | 123.02 s³ |
 | SeedVR2 7B INT8 video, 25-frame processing screen / same dimensions | 34.18 s | **27.81 s** | **1.23×** | — |
+| Pixal3D single view → textured GLB (4096² bake) | 172.73 s | **72.09 s** | **2.40×** | 72.09 s⁷ |
+| Trellis 2 single view → textured GLB (4096² bake) | 299.32 s | **118.08 s** | **2.53×** | 118.08 s⁷ |
+| Pixal3D multi-view (4 views) → textured GLB | crashes | **118.54 s** | — | 118.54 s⁷ |
+| RelayVSR ×2 INT8, 864×480 → 1728×960 / 294 frames | 48.31 s | **25.40 s** | **1.90×** | 25.40 s⁶ |
+| RelayVSR ×4 INT8, 864×480 → 3456×1920 / 294 frames | 227.27 s | **91.22 s** | **2.49×** | 91.22 s⁶ |
 | YuE2, saved full-song workflow / 83.2 s song | Not measured | **34.12 s** | — | 34.43 s |
 | YuE2 Mothersuperior, 20 s | Not measured | **21.94 s** | — | 22.23 s |
 | BiRefNet, 4 synthetic frames | 21.786 s (CPU) | 0.757 s (MPS) | 28.78× | 0.770 s |
@@ -352,6 +388,18 @@ The SeedVR 25-frame screen was not rerun.
 BF16 before). Decoded images and encoded references therefore differ slightly from
 earlier cores and from the stock/optimized pair columns. Sampling is unchanged, and
 MOSS frames are about 55 dB from October 23.
+
+⁶ RelayVSR needs ComfyUI nightly `fca60fe7`+ and Kitchen 0.2.41; measured
+2026-11-09 on PyTorch 2.15.0. Stock runs with `--use-pytorch-cross-attention`,
+the backend the pack selects; its default sub-quadratic attention takes
+48.5 s / 227.0 s with different bytes. Latent and frames match stock byte for
+byte. [Report](benchmarks/m5-ultra-relayvsr-nov09.md)
+
+⁷ Image-to-3D needs ComfyUI nightly `fca60fe7`+; single runs on 2026-11-13,
+PyTorch 2.15.0, stock with `--use-pytorch-cross-attention`. Stock's multi-view
+run fails on MPS; with only that crash fixed it takes 267.5 s. Outputs match
+stock byte for byte through the VAE decodes; the remesh after them is
+non-deterministic in stock. [Report](benchmarks/m5-ultra-pixal3d-nov13.md)
 
 The full-song YuE2, Mothersuperior and 120-frame SeedVR2 rows retain their
 optimized timings, but have **no measured full-workflow stock comparison**.
@@ -494,7 +542,7 @@ v0.44.2 instead, by the PyTorch 2.15 run with their build gates closed.
 
 | Bytes identical to ComfyUI's own path | Changes output bytes (kill switch) |
 |---|---|
-| Z-Image `lumina_attn_fast`, Flux.2 `flux_attn_fast`, Ideogram 4 `ideogram_fast`, Krea2 `krea2_attn_fast` (with its FFN pair and glue), LTX `ltx_fast`, Wan `wan_fast`, Fibo 2.0 `fibo2_fast`, SDXL GEGLU, Qwen-Image 2.1 T2I, LTX 2.5 RoPE fusion, flux-family `apply_rope`, VAE slice attention, H3 DiT norm/RoPE/glue (with `ASFP8_INT8_OPROJ_FUSE=0`); Flux.3†, MOSS†, SeedVR2 sampling†, YuE2 RoPE†, MPP query-cache attention† | The 3D-convolution decomposition `conv3d_mps` and `wan_vae_fast` in the Wan/LTX VAEs (accumulation order); H3 INT8 o-projection FWHT and W8A8 SwiGLU |
+| Z-Image `lumina_attn_fast`, Flux.2 `flux_attn_fast`, Ideogram 4 `ideogram_fast`, Krea2 `krea2_attn_fast` (with its FFN pair and glue), LTX `ltx_fast`, Wan `wan_fast`, Fibo 2.0 `fibo2_fast`, RelayVSR `relayvsr_fast` (×2 and ×4, latent and frames), Pixal3D / Trellis 2 image-to-3D `trellis2_mps` + `bincount_mps` (through both VAE decodes; the remesh after them is non-deterministic in stock) and the bake kernels `mesh_bake_mps` (per function, against ComfyUI's own), SDXL GEGLU, Qwen-Image 2.1 T2I, LTX 2.5 RoPE fusion, flux-family `apply_rope`, VAE slice attention, H3 DiT norm/RoPE/glue (with `ASFP8_INT8_OPROJ_FUSE=0`); Flux.3†, MOSS†, SeedVR2 sampling†, YuE2 RoPE†, MPP query-cache attention† | The 3D-convolution decomposition `conv3d_mps` and `wan_vae_fast` in the Wan/LTX VAEs (accumulation order); H3 INT8 o-projection FWHT and W8A8 SwiGLU |
 
 The modules in the right column are accumulation-order or quantization changes.
 Over a full workflow they give a different but comparable output: 40 dB PSNR

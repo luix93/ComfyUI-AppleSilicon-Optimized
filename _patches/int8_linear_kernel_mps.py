@@ -69,6 +69,9 @@ _act_cache = None  # (x_weakref, convrot, groupsize, x_8, x_scale)
 # Set by an exact MOSS sample: 128-row N-major tiles for its projection shapes.
 # The INT8 accumulation is order-independent, so output bytes are unchanged.
 moss_gemm_schedule = ContextVar('asfp8_moss_gemm_schedule', default=False)
+# Set by a model route whose stock W8A16 path is faster (RelayVSR's Wan DiT):
+# every INT8 entry point then keeps ComfyUI's own forward and bytes.
+stand_down = ContextVar('asfp8_int8_stand_down', default=False)
 _LINEAR_MAX_ELEMS = 2**31 - 1
 
 
@@ -712,6 +715,8 @@ def _try_int8_swiglu_forward(linear, x):
     kernel computes silu in fp32 with RTE exactly like the eager MPS op, so
     the activation bytes match comfy's _swiglu_eager."""
     global _kernel, _swiglu_rot_announced
+    if stand_down.get():
+        return None
     runtime_lora = getattr(linear, _RUNTIME_LORA_ATTR, None)
     if runtime_lora is not None and not getattr(runtime_lora, "fast", False):
         return None
@@ -784,7 +789,7 @@ def _try_int8_kernel_forward(self, input):
     force-cast; no LoRA weight/bias functions; weight not logically transposed.
     """
     global _kernel
-    if _kernel is None:
+    if _kernel is None or stand_down.get():
         return None
     try:
         from comfy_kitchen.tensor import QuantizedTensor
@@ -913,7 +918,7 @@ def install():
                 # Newer ComfyUI callers pass RMSNorm weights/eps and residual
                 # epilogues. Our SwiGLU fast path only implements the original
                 # three-argument contract; preserve extended calls unchanged.
-                if args or kwargs:
+                if args or kwargs or stand_down.get():
                     return _orig_lia(linear, x, input_act, *args, **kwargs)
                 runtime_lora = getattr(linear, _RUNTIME_LORA_ATTR, None)
                 if (input_act == "swiglu"

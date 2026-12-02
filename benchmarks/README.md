@@ -1,5 +1,11 @@
 # Benchmark reports
 
+- [ComfyUI v0.47.1 (Dec 2)](m5-ultra-comfy0471-dec02.md): 35 cases repeat their bytes and the core changes no tested output; 13 stock-reference cases equal stock; Kitchen 0.2.42, `ops.py` and `llama.py` admissions; Flux token-chunking fallback; a heat-soak note on long jobs.
+
+- [Pixal3D and Trellis 2 image-to-3D (Nov 13)](m5-ultra-pixal3d-nov13.md): multi-view crash on MPS fixed (118.5 s); single view 172.7 → 72.1 s and 299.3 → 118.1 s with stock bytes; MPS `bincount` fix and exact Metal bake kernels.
+
+- [RelayVSR video upscaling (Nov 9)](m5-ultra-relayvsr-nov09.md): ×2 48.3 → 25.4 s, ×4 227.3 → 91.2 s on a 294-frame 864×480 clip, byte-identical to stock; batched window attention, bit-packed masked MPP kernel with block skipping, INT8 W8A16 kept in the keyframe DiT.
+
 - [ComfyUI nightly `fca60fe7` (RelayVSR core, Nov 9)](m5-ultra-comfy-nightly-fca60fe7-nov09.md): 35 cases byte-identical to v0.44.2 on PyTorch 2.15; Kitchen 0.2.41, `ops.py`/`llama.py`/SeedVR2 VAE admissions, a YuE2 INT8 call repair, and the H3 and DiT stock-parity fixes (Z-Image, Flux.2, Ideogram 4, Krea2, LTX, Wan, Fibo 2.0 now byte-identical to stock).
 - [PyTorch 2.15.0 (dev instance, Nov 9)](m5-ultra-torch215-nov09.md): 35 cases, every route byte-exact against PyTorch's path on 2.15; timings match 2.14.1 in a same-session A/B; native FP8 decode 2.3–44×; YuE2 −7%.
 - [Opt-in INT8 attention](m5-ultra-int8-attention.md): general M5 kernel, real-activation errors, complete H3 5 s / 15 s and Wan 2.2 workflows, rejected designs.

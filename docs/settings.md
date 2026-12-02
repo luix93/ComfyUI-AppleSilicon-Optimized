@@ -62,6 +62,16 @@ Optional workflow approximations remain independently selectable.
 | `ASFP8_INT8_OPROJ_FUSE` | 1 | fused o-proj pre-pass: `1` exact D=256 rotation or full cross-head FWHT for D<256, `2` always full FWHT, `0` off |
 | `ASFP8_INT8_SWIGLU` | 1 | keep H3's SwiGLU down-projection in native W8A8; `0` restores ComfyUI's stock dequantized W8A16 seam |
 | `ASFP8_INT8_SWIGLU_ROT` | 1 | fuse SwiGLU + convrot before H3's INT8 FC2 (rare ±1 quantized-byte drift from FWHT reassociation) |
+| `ASFP8_TRELLIS2_FAST` | 1 | Trellis 2 / Pixal3D route on MPS (multi-view stride fix, exact query-cached self-attention, stock INT8 and DINOv3 attention); `0` restores stock behaviour, including the multi-view crash |
+| `ASFP8_TRELLIS2_INT8` | 0 | `1` keeps the pack's W8A8 INT8 kernel inside the Trellis 2 sampler (about 3 s faster on the small stages; changes bytes) |
+| `ASFP8_TRELLIS2_ATTN` | 1 | `0` keeps native SDPA for Trellis 2 self-attention instead of the exact query-cached kernel |
+| `ASFP8_MESH_BAKE` | 1 | Metal kernels for the mesh bake nodes' BVH ray casts, UV rasterizer and nearest-voxel search (same results as ComfyUI's torch loops); `0` restores the loops |
+| `ASFP8_BINCOUNT_CPU` | 1 | unweighted `torch.bincount` on MPS tensors runs on the CPU (exact; MPS is ~4 µs per element); `0` restores PyTorch's path |
+| `ASFP8_RELAYVSR_FAST` | 1 | RelayVSR route (nightly `fca60fe7`+); `0` restores the stock window attention and INT8 behaviour |
+| `ASFP8_RELAYVSR_INT8` | 0 | `1` keeps the pack's W8A8 INT8 kernel in RelayVSR's keyframe DiT (slower there; changes bytes); default keeps ComfyUI's W8A16 path |
+| `ASFP8_RELAYVSR_WINDOW` | 1 | `0` runs Kitchen's per-tile window-attention loop instead of the cached batched tiles |
+| `ASFP8_RELAYVSR_MPP` | 1 | `0` keeps native SDPA for the batched tiles instead of the MPP kernel with block skipping (M5+) |
+| `ASFP8_RELAYVSR_BITMASK` | 1 | `0` passes the byte mask instead of the bit-packed mask; the DiT's clamped windows then return to Kitchen's loop |
 | `ASFP8_INT8_PLAIN_LIA` | 1 | ComfyUI `fca60fe7`+: keep `gate_up_proj(x)` (and its INT8 kernel route) for Llama's merged gate/up projection without a pre-norm; `0` uses upstream's `linear_input_act(…, None)` (YuE2 DiT about 3× slower on MPS, same bytes) |
 | `ASFP8_INT8_MLP_BRIDGE` | 1 | tiled H3 FC1 → SwiGLU/convrot/premax quant → FC2 bridge; exact relative to the native SwiGLU/convrot route, `0` restores its materialized tensors |
 | `ASFP8_INT8_MLP_LORA_TILE_ROWS` | 2048 | row scratch size for the exact standard-LoRA H3 FC1/SwiGLU/FC2 bridge; minimum/alignment 128 |

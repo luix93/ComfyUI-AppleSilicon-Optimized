@@ -44,6 +44,10 @@ DENSE_BACKEND_NAME_KEY = "asfp8_dense_attention_backend_name"
 _installed = False
 _default = None        # optimized_attention as chosen by ComfyUI at startup
 _default_masked = None
+# Set by a model route that needs ComfyUI's own attention for a scope (Pixal3D's
+# fp32 DINOv3 conditioning): every call then goes to the startup backend.
+from contextvars import ContextVar  # noqa: E402
+stock_default = ContextVar('asfp8_attn_stock_default', default=False)
 _sub_quad = None
 _pytorch = None
 _flash_ok = False      # mtlflashattn SDPA reroute confirmed active
@@ -255,6 +259,11 @@ def _router_tensors(q, k, v, heads, mask=None, attn_precision=None,
         return _default(q, k, v, heads, mask=mask, attn_precision=attn_precision,
                         skip_reshape=skip_reshape,
                         skip_output_reshape=skip_output_reshape, **kwargs)
+    if stock_default.get():
+        fn = _default if mask is None else _default_masked
+        return fn(q, k, v, heads, mask=mask, attn_precision=attn_precision,
+                  skip_reshape=skip_reshape,
+                  skip_output_reshape=skip_output_reshape, **kwargs)
     # Third-party attention hooks (comfy's wrap_attn contract): the stock
     # implementations are wrap_attn-wrapped, so delegating with
     # transformer_options intact fires the override exactly once. Our fast

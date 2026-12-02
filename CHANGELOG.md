@@ -1,6 +1,67 @@
 # Release notes
 
+## December 2, 2026 — ComfyUI v0.47.1 support
+
+- **Regression:** 35 cases on v0.47.1 (`95dbea1f`, 150 commits after
+  `fca60fe7`) with PyTorch 2.15.0, Kitchen 0.2.42 and frontend 1.59.15. Every
+  case repeats its bytes, the core changes no tested output, and 13
+  stock-reference cases equal stock on this core.
+  [Report](benchmarks/m5-ultra-comfy0471-dec02.md).
+- **Unpatched comparison:** the same suite on v0.47.1 without the pack, same
+  session. The pack is faster in every workflow and timed stage (image models
+  2.1–3.7×, video 1.5–2.0×, YuE2 34–73×; SDXL 1.03×).
+  [Table](benchmarks/m5-ultra-comfy0471-dec02.md#unpatched-comfyui-on-this-core).
+- **Flux.3 / MOSS:** admit Kitchen 0.2.42 (CUDA/HIP kernel work, `sol_attn` key
+  lengths, HIP-only tiled INT8 weights; eager RoPE and AdaLN byte-identical).
+  MOSS also admits the new `ops.py` (VBAR pin tracking, w3/w5 formats).
+  Flux.3 Base T2I 43.44 → 33.04 s; MOSS SFT 34.08 → 18.84 s.
+- **YuE2:** admit the new `llama.py` (generation changes only). Full song
+  38.52 → 31.60 s.
+- **Flux fast path:** calls that stock builds in token chunks
+  (`transformer_options["chunk_tokens"]`, UltraTex multi-view) fall back to
+  stock's block forward.
+- **Tests:** the mesh-bake any-hit test follows the core's scalar `tmax`; new
+  Flux token-chunking fallback test.
+
+## November 13, 2026 — Pixal3D / Trellis 2 image-to-3D on MPS
+
+Multi-view crashed in stock and now takes 118.5 s. Single-view Pixal3D:
+172.7 → 72.1 s. Single-view Trellis 2: 299.3 → 118.1 s. Stock bytes on every
+deterministic node. [Report](benchmarks/m5-ultra-pixal3d-nov13.md).
+
+- **Pixal3D multi-view now runs:** stock ComfyUI crashed in
+  `Trellis2TextureStage` on MPS (`int32_t` overflow in `grid_sample`: a
+  stepped view slice left a 2³²-element stride). New `trellis2_mps` re-views
+  the tensor, with no copy and the same bytes.
+- **`bincount_mps` (new, all models):** unweighted `torch.bincount` on MPS
+  tensors runs on the CPU. MPS takes about 4.4 µs per element (27 s for 6.3 M
+  voxels). Shape VAE decode 55–125 s → 4.2–8.0 s, remesh about halved. Counts
+  are exact integers. `ASFP8_BINCOUNT_CPU=0` restores PyTorch's path.
+- **`mesh_bake_mps` (new):** the AO, normal and texture bakes' BVH ray casts
+  (any-hit, closest-hit, closest-point), UV rasterizer and nearest-voxel search
+  run as Metal kernels: 30–350× faster per call, with 0 mismatches against
+  ComfyUI's torch loops. AO bake 18.6 → 0.3 s, normal bake 5.3 → 0.6 s, texture
+  bake 19.4 → 3.6 s. `ASFP8_MESH_BAKE=0` restores the loops.
+- **Trellis 2 sampler:** exact query-cached self-attention (16% faster per
+  call, same bytes). The INT8 W8A8 kernel stands down for stock's bytes
+  (`ASFP8_TRELLIS2_INT8=1` restores it). The fp32 DINOv3 conditioning keeps
+  ComfyUI's attention (new `attn_router_mps.stock_default` scope).
+- New `tests/test_trellis2_mps.py` and `tests/test_mesh_bake_mps.py`.
+
 ## November 9, 2026 — ComfyUI nightly `fca60fe7` (RelayVSR core) support
+
+- **RelayVSR (new):** ×2 48.3 → 25.4 s, ×4 227.3 → 91.2 s on a 294-frame
+  864×480 clip, byte-identical to stock (latent and frames).
+  [Report](benchmarks/m5-ultra-relayvsr-nov09.md).
+  - New `relayvsr_fast`: Kitchen's eager window attention runs as cached,
+    batched tiles, with Kitchen's tiles and key order.
+  - On M5+ the tiles run PyTorch's MPP prefill kernel with a bit-packed mask,
+    and key blocks the mask fully hides are skipped (state-preserving).
+  - The keyframe DiT keeps ComfyUI's INT8 W8A16 path. The pack's W8A8 kernel
+    was about 20% slower here and changed bytes. New
+    `int8_linear_kernel_mps.stand_down` context.
+  - New `tests/test_relayvsr_fast.py` (byte equality with Kitchen's eager
+    `window_attention`).
 
 - **Regression:** 35 cases on master `fca60fe7` with PyTorch 2.15.0, Kitchen
   0.2.41 and frontend 1.58.5. Every case repeats its bytes and matches v0.44.2

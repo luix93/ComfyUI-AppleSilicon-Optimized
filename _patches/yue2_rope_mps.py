@@ -27,6 +27,9 @@ _LLAMA_SHAS = {
     # ComfyUI fca60fe7: CombinedLinear Q/K/V and gate/up, active only for INT8-quantized
     # weights; BF16 projections, Attention and RoPE unchanged.
     'd371c65dc172d04b2d1237e65a089f771781916d8f5bc689bfb910357fa3d9fb',
+    # ComfyUI v0.47.1: generation only (greedy penalties, decode RoPE for image positions,
+    # token streaming, Qwen3-VL 2B config); Attention, RMSNorm and RoPE unchanged.
+    '7e9450b978c822f70e93b1be6eba7b25b1a796cd088ef3833e4055a1c158c04f',
 }
 _EAGER_SHA = '630a3d287bf602046935086f9d43eb6db2ec4971913a1cb3fb35bae6ea4ac9ee'
 _library = None

@@ -233,6 +233,26 @@ Metal INT8 attention measured 0.89x/0.78x the fp16 kernel at Wan/LTX shapes.
   tiled/swizzled geometry and fused bias for standard-fp8 Linears, skipping
   the per-forward weight decode.
 
+### Mesh bake ray casting (`mesh_bake_mps`)
+
+ComfyUI's mesh bake nodes (AO, normal map, voxel texture) traverse a linear BVH
+with PyTorch loops. The Metal versions run one thread per ray or query:
+`any_hit`, `closest_hit`, `closest_point` (Ericson point-triangle), a
+two-pass UV rasterizer (atomic minimum of the face index, then barycentrics)
+and the nearest-voxel grid scan with its brute-force fallback. Visit order,
+stack clamp, tie rules and float arithmetic mirror the torch code, so the
+results are identical; `tests/test_mesh_bake_mps.py` checks each against
+ComfyUI's function.
+
+### RelayVSR window attention (`relayvsr_fast`)
+
+Kitchen's eager `window_attention` (RelayVSR's Flash decoder and keyframe DiT)
+with Kitchen's tiles and key order. It caches gather indices and masks per
+geometry, batches same-shaped tiles, and on M5+ runs PyTorch's MPP prefill
+kernel (hash-checked headers) with a bit-packed boolean mask, skipping key
+blocks the mask hides (per simdgroup at head dim 64, per threadgroup at 128).
+The output is byte-identical to Kitchen's eager path.
+
 ### DiT block fusions (`ASFP8_DIT_EXT` — patches #21, #23–#25, #27, #28, #32, #33)
 
 Per-architecture Metal kernels for the elementwise/copy-heavy glue between

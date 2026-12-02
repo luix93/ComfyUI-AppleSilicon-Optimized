@@ -71,7 +71,8 @@ def _ultra():
     return is_ultra()
 
 
-def _source(dtype='bfloat', *, head_dim=128, cache_query=True, h3_long=False):
+def _source(dtype='bfloat', *, head_dim=128, cache_query=True, h3_long=False, skip_masked=False,
+            window_geometry=False):
     root = Path(torch.__file__).parent / 'include'
     seen = set()
     def expand(name):
@@ -124,6 +125,89 @@ def _source(dtype='bfloat', *, head_dim=128, cache_query=True, h3_long=False):
             assert body.count(old) == 1
             body = body.replace(old, new)
     assert dtype in ('bfloat', 'half')
+    if skip_masked:
+        # Boolean-masked attention that skips key blocks the mask hides from
+        # all 16 rows of a simdgroup. Such a block adds exp2(-inf) = 0 to the
+        # running sum and 0 @ V to the output, and rescales both by
+        # exp2(0) = 1 (ExpSubOp/factor keep a fully masked row at 0), so the
+        # result is unchanged; the QK and PV MMAs are not issued. matmul2d
+        # runs with simdgroup scope and BD <= 96 has no barrier in the loop.
+        assert head_dim in (64, 96) or (head_dim == 128 and window_geometry)
+        skip = '''    {
+      const int srow = block_idx * BQ + tm + (simd_lane >> 1);
+      const int scol = kb * BK + (simd_lane & 1) * 16;
+      bool seen = false;
+      if (srow < qL) {
+        const device MaskType* mrow = mask + srow * mask_params->M_strides[2];
+        for (short j = 0; j < 16; j++) {
+          const int c = scol + j;
+          seen = seen || (c < kL && bool(mrow[c]));
+        }
+      }
+      if (!simd_any(seen)) {
+        K += BK * k_seq_stride;
+        V += BK * v_seq_stride;
+        continue;
+      }
+    }
+'''
+        if window_geometry:
+            # Bit-packed boolean mask: `mask` points at the tile's [qL, W] words
+            # (W = M_strides[2] = ceil(kL / 32)), bit b of word (r, kb) being
+            # mask[r, 32 * kb + b]. Key blocks are 32-aligned, so each fragment
+            # row needs one word and the skip test one word per row.
+            skip = '''    {
+      const int srow = block_idx * BQ + tm + (simd_lane & 15);
+      const device uint* bits = (const device uint*)mask;
+      const uint word = (simd_lane < 16 && srow < qL)
+          ? bits[srow * int(mask_params->M_strides[2]) + kb] : 0u;
+      bool live = simd_any(word != 0u);
+#if ASFP8_UNIFORM_SKIP
+      // BD == 128 has a threadgroup barrier in the P@V loop: all simdgroups
+      // of the threadgroup must take the same branch, so skip only blocks
+      // dead for all 64 rows.
+      threadgroup bool asfp8_live[4];
+      if (simd_lane == 0) asfp8_live[simd_group_id] = live;
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      live = asfp8_live[0] || asfp8_live[1] || asfp8_live[2] || asfp8_live[3];
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+#endif
+      if (!live) {
+        K += BK * k_seq_stride;
+        V += BK * v_seq_stride;
+        continue;
+      }
+    }
+'''
+            prefix = ('#define ASFP8_UNIFORM_SKIP ' + ('1' if head_dim == 128 else '0') + '\n') + prefix
+            start = body.index('          mfrag_t mfrag;')
+            end = body.index('          thread auto& fg = Stile.frag_at(iq, ik);', start)
+            body = body[:start] + '''          mfrag_t mfrag;
+          {
+            using F_t = typename mtile_t::MPPFrag_t;
+            const short2 sc = F_t::get_coord();
+            const device uint* bits = (const device uint*)mask;
+            const int words = int(mask_params->M_strides[2]);
+            MPP_PRAGMA_UNROLL
+            for (short i = 0; i < F_t::kElemRows; i++) {
+              const int r = row_pos + i * F_t::kElemRowsJump + sc.y;
+              const uint word = r < qL ? bits[r * words + kb] : 0u;
+              MPP_PRAGMA_UNROLL
+              for (short j = 0; j < F_t::kElemCols; j++) {
+                const int c = col_pos + F_t::col_offset(j) + sc.x;
+                mfrag[i * F_t::kElemCols + j] = c < kL && ((word >> uint(c & 31)) & 1u);
+              }
+            }
+          }
+''' + body[end:]
+        loop = '  for (int kb = 0; kb < kb_lim; kb++) {\n    const bool is_last_k = (kb == NK_aligned);\n'
+        assert body.count(loop) == 1
+        body = body.replace(loop, loop + skip)
+        sig = '    uint simd_group_id [[simdgroup_index_in_threadgroup]],'
+        assert body.count(sig) == 1
+        body = body.replace(sig, sig + '\n    uint simd_lane [[thread_index_in_simdgroup]],')
+        return (prefix + body + '\ninstantiate_kernel("masked_attn", prefill_attention_mpp, '
+                f'{dtype}, 64, 32, {head_dim}, 4, 1, true, false, true, bool);\n')
     assert head_dim in (128, 256)
     return (prefix + body + '\ninstantiate_kernel("custom_attn", prefill_attention_mpp, '
             f'{dtype}, 64, 32, {head_dim}, 4, 1, false, false, true, {dtype});\n')
@@ -168,6 +252,16 @@ def _wan(q, k):
             and os.environ.get('PYTORCH_MPS_FAST_MATH', '0') == '0')
 
 
+def _trellis2(q, k):
+    """Trellis 2 / Pixal3D dense self-attention inside its sampler scope."""
+    from . import trellis2_mps
+    return (trellis2_mps.scope.get() and q.shape[0] in (1, 2)
+            and q.shape[1] == k.shape[1] == 12 and q.shape[2:] == k.shape[2:]
+            and os.environ.get('PYTORCH_MPS_FAST_MATH', '0') == '0'
+            and os.environ.get('ASFP8_TRELLIS2_FAST', '1') == '1'
+            and os.environ.get('ASFP8_TRELLIS2_ATTN', '1') == '1')
+
+
 def _yue2(q, k):
     from . import yue2_fast
     return (yue2_fast._acoustic_scope.get()
@@ -187,16 +281,17 @@ def _supports(q, k, v, kwargs, *, h3_protected=False):
            or t.ndim != 4 for t in (q, k, v)):
         return False
     wan = _wan(q, k)
+    trellis = _trellis2(q, k)
     # H3 long clips are validated through 65,536 tokens; other families keep
     # their existing limit. Kernel arithmetic and tile geometry are unchanged.
     max_tokens = 65536 if q.shape[1] == k.shape[1] == 56 else 32768
     dtype = torch.float16 if wan else torch.bfloat16
     if (any(t.dtype != dtype
             or t.ndim != 4 or t.stride(-1) != 1 for t in (q, k, v))
-            or (q.shape[0] != 1 and not wan) or q.shape[-1] != 128
+            or (q.shape[0] != 1 and not (wan or trellis)) or q.shape[-1] != 128
             or not 2048 <= q.shape[2] <= max_tokens or k.shape != v.shape
             or k.shape[0] != q.shape[0] or k.shape[-1] != q.shape[-1]
-            or not (wan or _qwen_edit(q, k) or _ltx25(q, k) or _yue2(q, k) or (
+            or not (wan or trellis or _qwen_edit(q, k) or _ltx25(q, k) or _yue2(q, k) or (
                 h3_protected and q.shape[1] == k.shape[1] == 56
                 and q.shape[2] <= k.shape[2] <= 65536
                 and current_torch()

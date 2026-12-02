@@ -67,6 +67,19 @@ def _fallback(which, reason):
     return True
 
 
+def _stock_chunks(x, transformer_options, modulation_dims):
+    """True when stock builds this block's activations in token chunks (multi-view sequences
+    with background token dropping, ComfyUI v0.46+). That path normalizes and rotates q/k in
+    place with Kitchen's rms_rope_, so the block keeps stock's forward."""
+    if not transformer_options.get("chunk_tokens"):
+        return False
+    try:
+        from comfy.ldm.flux.layers import chunk_tokens
+    except ImportError:
+        return False
+    return bool(chunk_tokens(x, transformer_options, modulation_dims))
+
+
 def _eps(norm, dtype, device=None):
     """The eps stock's RMSNorm module applies: eps=None goes to F.rms_norm as
     None, whose effective value is measured on this runtime (None = unknown)."""
@@ -112,6 +125,8 @@ def _fast_double_forward(self, img, txt, vec, pe, attn_mask=None,
         or ((D > 128 or D % 32 != 0) and _fallback("double", f"D={D}"))
         or (not _pe_ok(pe, B, S_txt + S_img, D)
             and _fallback("double", f"pe {None if pe is None else (pe.dtype, tuple(pe.shape))}"))
+        or (_stock_chunks(img, transformer_options, modulation_dims_img)
+            and _fallback("double", "stock token chunking"))
     ):
         return _orig_double(self, img, txt, vec, pe, attn_mask=attn_mask,
                             modulation_dims_img=modulation_dims_img,
@@ -196,6 +211,8 @@ def _fast_single_forward(self, x, vec, pe, attn_mask=None, modulation_dims=None,
         or ((D > 128 or D % 32 != 0) and _fallback("single", f"D={D}"))
         or (not _pe_ok(pe, B, S, D)
             and _fallback("single", f"pe {None if pe is None else (pe.dtype, tuple(pe.shape))}"))
+        or (_stock_chunks(x, transformer_options, modulation_dims)
+            and _fallback("single", "stock token chunking"))
     ):
         return _orig_single(self, x, vec, pe, attn_mask=attn_mask,
                             modulation_dims=modulation_dims,

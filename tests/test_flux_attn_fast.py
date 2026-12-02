@@ -153,3 +153,16 @@ class TestParity:
         e = patch._orig_single(sgl, x.clone(), vec, pe)
         f = patch._fast_single_forward(sgl, x.clone(), vec, pe)
         assert torch.equal(f, e)  # byte-identical to stock
+
+
+def test_stock_token_chunking_keeps_stock_forward():
+    """ComfyUI v0.46+ builds long multi-view sequences in token chunks; those calls decline."""
+    layers = pytest.importorskip("comfy.ldm.flux.layers")
+    short, long = torch.empty(1, 8, 4), torch.empty(1, getattr(layers, "CHUNK_TOKENS", 16384) + 1, 4)
+    assert not patch._stock_chunks(long, {}, None)
+    assert not patch._stock_chunks(short, {"chunk_tokens": True}, None)
+    if not hasattr(layers, "chunk_tokens"):
+        assert not patch._stock_chunks(long, {"chunk_tokens": True}, None)
+        return
+    assert patch._stock_chunks(long, {"chunk_tokens": True}, None)
+    assert not patch._stock_chunks(long, {"chunk_tokens": True}, [(0, 4, 0)])   # row-range modulation: stock does not chunk
