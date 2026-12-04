@@ -17,6 +17,29 @@
   projection then turned those rows into finite garbage: patchy, smeared
   regions instead of a failed image. Fixed; a 16 MP H3 Image run now has no
   non-finite value in any of its 300 attention calls.
+- **Large text encoders stay on the CPU on smaller Macs:** the pack moved
+  every text encoder to the GPU. ComfyUI keeps a CPU encoder as memory-mapped
+  file pages, which macOS drops under pressure without swapping; on the GPU the
+  same weights are ordinary process memory. With H3 Image's 25 GiB encoder that
+  put a 4 MP image at **49.6 GiB** against 35.0 GiB unpatched, so a 48 GB Mac
+  swapped. An encoder above max(16 GiB, 30% of RAM) now keeps ComfyUI's
+  placement: **26.4 GiB at 4 MP and 28.4 GiB at 16 MP** (unpatched: 35.0 and
+  50.1 GiB), with sampling time unchanged. Text encoding for that encoder runs
+  at CPU speed (8.2 s against 2.3 s on M5 Ultra), and its conditioning equals
+  unpatched ComfyUI's. `ASFP8_TE_MPS_MAX_GB` sets the limit; `0` removes it.
+- **Qwen-Image 2.1 at 2 MP and above:** text-to-image attention (target queries
+  against the cached prefix plus target) now uses the exact query-cache kernel
+  from 8,192 queries. A 4 MP image samples **17.7 → 16.3 s** with identical
+  latents.
+- **Krea 2 at 4 MP:** the exact paired MLP kernel stopped at 14,336 tokens; it
+  now covers 17,408 (4 MP plus the text tokens). **32.2 → 31.2 s** sampling,
+  identical latents.
+- **4 MP scaling check:** no route fails at 4 MP. Against unpatched ComfyUI the
+  pack is 2.5× (Krea 2 Turbo) and 2.2× (Qwen-Image 2.1) faster there, down from
+  2.9× and 2.8× at 1 MP, because attention grows from about a sixth of a step
+  to nearly half and its exact kernel has less headroom than the INT8 linear
+  layers. Unpatched ComfyUI cannot decode Krea 2 at 4 MP (Metal tensor-size
+  error); the pack decodes it in 0.6 s.
 
 ## December 2, 2026 — ComfyUI v0.47.1 support
 

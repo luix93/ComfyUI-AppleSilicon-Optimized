@@ -231,6 +231,17 @@ def _qwen_edit(q, k):
             and os.environ.get('ASFP8_QWEN21_ATTN', '1') == '1')
 
 
+def _qwen_large(q, k):
+    # Qwen-Image 2.1 from about 2 MP: target-only queries against the cached
+    # text prefix plus the target. Query caching is 8-15% faster per call
+    # here with the same bytes; at 1 MP attention is too small a share of the
+    # step for it to show end to end.
+    return (q.shape[1] == k.shape[1] == 32
+            and 8192 <= q.shape[2] <= k.shape[2] <= 32768
+            and os.environ.get('ASFP8_QWEN21_FAST', '1') == '1'
+            and os.environ.get('ASFP8_QWEN21_ATTN', '1') == '1')
+
+
 def _ltx25(q, k):
     return (q.shape[1] == k.shape[1] == 32 and q.shape[2:] == k.shape[2:]
             and q.shape[2] >= 3520
@@ -291,7 +302,7 @@ def _supports(q, k, v, kwargs, *, h3_protected=False):
             or (q.shape[0] != 1 and not (wan or trellis)) or q.shape[-1] != 128
             or not 2048 <= q.shape[2] <= max_tokens or k.shape != v.shape
             or k.shape[0] != q.shape[0] or k.shape[-1] != q.shape[-1]
-            or not (wan or trellis or _qwen_edit(q, k) or _ltx25(q, k) or _yue2(q, k) or (
+            or not (wan or trellis or _qwen_edit(q, k) or _qwen_large(q, k) or _ltx25(q, k) or _yue2(q, k) or (
                 h3_protected and q.shape[1] == k.shape[1] == 56
                 and q.shape[2] <= k.shape[2] <= 65536
                 and current_torch()
@@ -346,7 +357,7 @@ def maybe_attention(q, k, v, *, output_bshd=False, h3_protected=False, **kwargs)
                 print('[AppleSilicon-Optimized/mpp_qcache] exact PyTorch MPP query-load hoisting enabled.')
             library = _library
         scale = kwargs.get('scale')
-        output_bshd = output_bshd and (wan or _qwen_edit(q, k) or _ltx25(q, k) or _yue2(q, k))
+        output_bshd = output_bshd and (wan or _qwen_edit(q, k) or _qwen_large(q, k) or _ltx25(q, k) or _yue2(q, k))
         params = _parameters(tuple(q.shape), tuple(k.shape), q.stride(), k.stride(), v.stride(),
                              128**-.5 if scale is None else float(scale), output_bshd)
         if output_bshd:

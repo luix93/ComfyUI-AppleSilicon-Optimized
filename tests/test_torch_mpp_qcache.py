@@ -70,6 +70,31 @@ def test_unknown_version_falls_back_even_with_known_revision(monkeypatch):
 
 
 @pytest.mark.skipif(not _available(), reason='requires validated M5 Ultra / PyTorch 2.14')
+@pytest.mark.parametrize('queries,keys', [(8192, 8192), (8200, 8713), (16384, 16896)])
+def test_qwen_large_target_queries_use_the_query_cache(monkeypatch, queries, keys):
+    monkeypatch.setenv('ASFP8_ATTN_BACKEND', 'pytorch')
+    monkeypatch.setenv('ASFP8_MPP_QCACHE', '1')
+    monkeypatch.setenv('ASFP8_QWEN21_FAST', '1')
+    monkeypatch.setenv('ASFP8_QWEN21_ATTN', '1')
+    with torch.inference_mode():
+        torch.manual_seed(keys)
+        q = torch.randn(1, queries, 32, 128, device='mps', dtype=torch.bfloat16).transpose(1, 2)
+        k, v = [torch.randn(1, keys, 32, 128, device='mps', dtype=torch.bfloat16).transpose(1, 2)
+                for _ in range(2)]
+        expected = F.scaled_dot_product_attention(q, k, v)
+        for layout in (False, True):
+            got = patch.maybe_attention(q, k, v, output_bshd=layout)
+            assert got is not None and not patch._dead
+            assert torch.equal(got.cpu().contiguous().view(torch.uint8), expected.cpu().contiguous().view(torch.uint8))
+        # 1 MP text-to-image keeps PyTorch's kernel, as do keys shorter than the queries.
+        assert patch.maybe_attention(q[:, :, :4096], k[:, :, :4608], v[:, :, :4608]) is None
+        assert patch.maybe_attention(q, k[:, :, :8000], v[:, :, :8000]) is None
+        if keys != queries:      # equal lengths at 32 heads are also LTX 2.5's scope
+            monkeypatch.setenv('ASFP8_QWEN21_ATTN', '0')
+            assert patch.maybe_attention(q, k, v) is None
+
+
+@pytest.mark.skipif(not _available(), reason='requires validated M5 Ultra / PyTorch 2.14')
 @pytest.mark.parametrize('keys', [8192, 8217, 12288])
 def test_qwen_edit_layout_and_optouts(monkeypatch, keys):
     monkeypatch.setenv('ASFP8_ATTN_BACKEND', 'pytorch')

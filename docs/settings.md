@@ -101,6 +101,7 @@ Optional workflow approximations remain independently selectable.
 | `ASFP8_SEEDVR2_VAE_GN` | off | experimental exact GroupNorm + SiLU + packing on tested PyTorch 2.13; whole-decoder timing was neutral, so it is not enabled by default |
 | `ASFP8_FREE_INTERLEAVE` | on | drain the MPS pool between models on explicit free-all requests |
 | `ASFP8_MPS_RESERVE_GB` | max(16, 15%) | OS memory reserve held back from comfy's estimate |
+| `ASFP8_TE_MPS_MAX_GB` | max(16, 30% of RAM) | largest text encoder (GiB of stored weights) moved to the GPU. A larger one keeps ComfyUI's CPU placement, where its weights are memory-mapped and cost no swap; `0` removes the limit |
 | `ASFP8_FA41_F32S` | off | fp32 score tiles in flash41 |
 | `ASFP8_FP8_EXT_MIN_DIM` | 8192 | fp8 kernel size gate |
 | `ASFP8_FP8_NATIVE_CAST` | 1 | PyTorch 2.15+: decode e4m3fn weights with the native MPS cast after a one-time all-codes bit check (BF16/FP32 targets; FP16 and e5m2 keep the LUT). `0` restores the LUT decode |

@@ -65,7 +65,7 @@ def install(selected=None):
     if not known:return lambda mode: None
     def candidate(self,x):
         if (os.environ.get('ASFP8_KREA2_FFN_PAIR','1')!='1' or not glue._enabled() or torch.is_grad_enabled() or not x.is_mps or x.dtype!=torch.bfloat16 or not x.is_contiguous()
-                or x.ndim!=3 or x.shape[0]!=1 or not 4096<=x.shape[1]<=14336 or x.shape[-1]!=6144):
+                or x.ndim!=3 or x.shape[0]!=1 or not 4096<=x.shape[1]<=17408 or x.shape[-1]!=6144):
             return original(self,x)
         if (module_hooks._global_forward_hooks or module_hooks._global_forward_pre_hooks
                 or not owner._owned_dequantizing_cast(ops.cast_bias_weight)):

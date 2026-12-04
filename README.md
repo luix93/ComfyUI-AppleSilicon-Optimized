@@ -614,7 +614,10 @@ API keys stay in a separate private server file, outside workflows and backups.
   `ASFP8_ATTN_DEBUG=1` logs attention routing and `ASFP8_EXEC_TRACE=1` provides
   node timing. Keep these off for normal use.
 - **High memory use:** keep SeedVR2 scheduling safeguards enabled; test small
-  clips first. SOL's temporary-buffer budget is configurable in the advanced
+  clips first. A text encoder larger than max(16 GiB, 30% of RAM) stays on the
+  CPU, memory-mapped as in unpatched ComfyUI, so MiniMax-H3-Image fits a 48 GB
+  Mac (about 26 GiB at 4 MP, 28 GiB at 16 MP); `ASFP8_TE_MPS_MAX_GB` changes
+  that limit. SOL's temporary-buffer budget is configurable in the advanced
   node; Auto is the default. Raising it can increase peak memory.
 - **Removing the pack:** stop ComfyUI and remove its folder from `custom_nodes`.
   Restart to remove patches. Packages installed into the shared environment
