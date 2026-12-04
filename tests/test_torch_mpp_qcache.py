@@ -97,7 +97,7 @@ def test_qwen_edit_layout_and_optouts(monkeypatch, keys):
 
 
 @pytest.mark.skipif(not _available(), reason='requires validated M5 Ultra / PyTorch 2.14')
-@pytest.mark.parametrize('seq', [30001, 32769, 44600, 65536])
+@pytest.mark.parametrize('seq', [8192, 16768, 30001, 32769, 44600, 65536])
 @pytest.mark.parametrize('enabled', ['0', '1'])
 def test_h3_long_interleaved_attention_bytes(monkeypatch, seq, enabled):
     monkeypatch.setenv('ASFP8_H3_LONG_ATTN', enabled)
@@ -127,7 +127,7 @@ def test_extended_limit_is_h3_only(monkeypatch):
             assert patch._supports(q, q, q, {}) == expected
 
 
-@pytest.mark.parametrize('heads,seq,expected', [(56,30000,False), (56,30001,True),
+@pytest.mark.parametrize('heads,seq,expected', [(56,8191,False), (56,8192,True),
                                                (56,65536,True), (56,65537,False),
                                                (40,44600,False)])
 def test_h3_long_schedule_scope_and_optout(monkeypatch, heads, seq, expected):

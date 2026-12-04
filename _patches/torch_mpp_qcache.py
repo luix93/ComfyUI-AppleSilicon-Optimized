@@ -316,9 +316,11 @@ def _supports(q, k, v, kwargs, *, h3_protected=False):
 def _h3_long_schedule(q, k):
     # The scheduling refinement has complete-sampler validation on 2.14.1/2.15.0.
     # Older validated query-cache builds retain their preceding schedule.
+    # Measured faster from 8,192 tokens (about 1-5%, same bytes at every
+    # length); below about 6,000 the default schedule is 1% faster.
     return (current_torch()
             and q.shape[1] == k.shape[1] == 56
-            and 30000 < q.shape[2] <= 65536
+            and 8192 <= q.shape[2] <= 65536
             and os.environ.get('ASFP8_H3_LONG_ATTN', '1') == '1')
 
 

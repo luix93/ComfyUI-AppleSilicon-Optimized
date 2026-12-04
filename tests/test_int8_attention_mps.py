@@ -171,6 +171,26 @@ def test_tiled_numerics_track_reference(lq, lk):
 
 
 @requires_m5
+@pytest.mark.parametrize("lk", [2048, 2088])
+@pytest.mark.parametrize("rotate", [True, False])
+def test_tiled_rows_stay_finite_when_the_last_key_tile_scores_far_below_zero(lk, rotate):
+    # With a key count that is a multiple of 64 the padded-key correction was
+    # 0 * exp2(-tile max): NaN once the last tile's best score fell below -128.
+    generator = torch.Generator().manual_seed(21)
+    q, k, v = (torch.randn(1, 2, n, 128, generator=generator) for n in (256, lk, lk))
+    direction = torch.nn.functional.normalize(torch.randn(128, generator=generator), dim=0)
+    q[:, :, :64] += 60 * direction
+    k[:, :, -64:] -= 60 * direction
+    q, k, v = (t.to("mps", torch.bfloat16) for t in (q, k, v))
+    out = i8.attention(q, k, v, numerics="tiled", rotate=rotate)
+    assert torch.isfinite(out).all()
+    # The shifted rows spend most of the INT8 range on the offset; the others
+    # keep ordinary accuracy.
+    assert _rel(out, q, k, v) < 0.15
+    assert _rel(out[:, :, 64:], q[:, :, 64:], k, v) < 0.04
+
+
+@requires_m5
 def test_tiled_rotation_is_optional_and_deterministic():
     q, k, v = (_tensors(1, 3, 4096, 128, seed=s) for s in (16, 17, 18))
     plain = i8.attention(q, k, v, numerics="tiled", rotate=False)

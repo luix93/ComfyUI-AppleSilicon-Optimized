@@ -1,5 +1,23 @@
 # Release notes
 
+## December 4, 2026 — MiniMax-H3-Image
+
+- **MiniMax-H3-Image (new in v0.47.1):** every H3 route engages on the image
+  model. A 16 MP image (5024×3360, 6 steps, 16,768 tokens) takes **47.6 s
+  against 116.0 s unpatched (2.44×)**, warm, on M5 Ultra.
+- **Exact attention schedule from 8,192 tokens:** the long-clip schedule of the
+  exact H3 attention kernel (`ASFP8_H3_LONG_ATTN`) applied only above 30,000
+  tokens. It is faster from 8,192 (1–5% per call) with the same bytes at every
+  length, so it now starts there. The 16 MP image samples about 4% faster
+  (45.4 → 43.6 s in a same-session A/B) with identical latents and pixels.
+  Mid-length H3 video clips take the same schedule.
+- **Dense Metal fix:** the tiled INT8 attention kernel (`dense_metal`, the
+  Dense Metal presets) returned NaN rows when the key count was a multiple of
+  64 and a row's last key tile scored far below zero. The INT8 output
+  projection then turned those rows into finite garbage: patchy, smeared
+  regions instead of a failed image. Fixed; a 16 MP H3 Image run now has no
+  non-finite value in any of its 300 attention calls.
+
 ## December 2, 2026 — ComfyUI v0.47.1 support
 
 - **Regression:** 35 cases on v0.47.1 (`95dbea1f`, 150 commits after

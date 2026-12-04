@@ -480,10 +480,15 @@ kernel void i8a_attention_tiled(device int8_t* QI [[buffer(0)]], device int8_t* 
   }
   // Padded keys scored exactly zero and occur only in the last tile, which
   // added rint(exp2(-tile max) * levels) * TF per padded key to L; remove it.
+  // Skip the term when the key count is a multiple of 64: with no zero-score
+  // key in the last tile its maximum can be below -128, where exp2(-max)
+  // overflows and 0 * inf turned the whole row into NaN.
   const float padded = float(LKP - LK);
-  #pragma clang loop unroll(full)
-  for (ushort i = 0; i < L.get_capacity(); ++i) if (L.is_valid_element(i))
-    L[i] -= padded * rint(fast::exp2(-TL[i]) * TILE_LEVELS) * TF[i];
+  if (LKP != LK) {
+    #pragma clang loop unroll(full)
+    for (ushort i = 0; i < L.get_capacity(); ++i) if (L.is_valid_element(i))
+      L[i] -= padded * rint(fast::exp2(-TL[i]) * TILE_LEVELS) * TF[i];
+  }
   device const float* vscale = VSC + bh * 128;
   device const float* vcenter = VC + bh * 128;
   #pragma clang loop unroll(full)
