@@ -961,6 +961,12 @@ static id<MTLComputePipelineState> pso_named(NSString* name) {
     } else {
       opts.fastMathEnabled = NO;
     }
+    // bfloat is a Metal 4.1 built-in type (macOS 27); the default MSL language
+    // version rejects it ("unknown type name 'bfloat'"). Pin 4.1 like the
+    // fp8_ext/int8_ext/sol_ext/mfa4_ext kernels already do.
+    if (@available(macOS 27.0, *)) {
+      opts.languageVersion = MTLLanguageVersion4_1;
+    }
     NSError* err = nil;
     g_lib = [dev newLibraryWithSource:[NSString stringWithUTF8String:kSrc]
                               options:opts error:&err];
