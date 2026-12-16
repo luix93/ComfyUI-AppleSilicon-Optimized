@@ -101,3 +101,56 @@ def test_native_shape_errors_fail_before_dispatch(kernel):
         x = torch.ones(1, 7, 128, dtype=torch.bfloat16, device="mps")
         with pytest.raises(RuntimeError, match="Residual shape mismatch"):
             kernel.point(x, x, x, 0)
+
+
+class _Norm:
+    eps = 1e-5
+
+    def __init__(self, scale):
+        self.scale, self._forward_hooks, self._forward_pre_hooks = scale, {}, {}
+
+    def forward(self, x):
+        return F.rms_norm(x.float(), (x.shape[-1],), 1 + self.scale.float(), self.eps).to(x.dtype)
+
+    __call__ = forward
+
+
+def _stand_in(groups, seed):
+    """SingleStreamBlock with its own control flow and cheap layers, so only the fused glue is under test."""
+    g = torch.Generator().manual_seed(seed)
+    R = lambda *shape: torch.randn(shape, generator=g).to(torch.bfloat16).to("mps")
+    parts = [R(groups, 1, 6144) for _ in range(6)]
+    mix = R(6144)
+    layer = lambda x, *a, **k: (x * mix).roll(1, -1)
+    return SimpleNamespace(mod=lambda vec: parts, prenorm=_Norm(R(6144) * .1), postnorm=_Norm(R(6144) * .1), attn=layer, mlp=layer)
+
+
+@pytest.mark.parametrize("batch,split", [(1, 5), (1, 40), (2, None), (3, None), (2, 17)])
+def test_edit_mode_and_batches_match_the_original_block(monkeypatch, batch, split):
+    krea = pytest.importorskip("comfy.ldm.krea2.model")
+    if not torch.backends.mps.is_available():
+        pytest.skip("MPS only")
+    original = glue._original_block or krea.SingleStreamBlock.forward
+    monkeypatch.setattr(glue, "_kernel", object())
+    monkeypatch.setattr(glue, "_norm_type", _Norm)
+    monkeypatch.setattr(glue, "_norm_forward", _Norm.forward)
+    monkeypatch.setattr(glue, "_original_block", lambda *a, **k: pytest.fail("fell back"))
+    groups = batch * (1 if split is None else 2)
+    block = _stand_in(groups, 3)
+    x = torch.randn((batch, 41, 6144), generator=torch.Generator().manual_seed(1)).to(torch.bfloat16).to("mps")
+    vec = torch.zeros((groups, 1, 6 * 6144), dtype=torch.bfloat16, device="mps")
+    with torch.inference_mode():
+        want = original(block, x.clone(), vec, None, None, timestep_zero_index=split)
+        bits_equal(want, glue._block(block, x, vec, None, None, split))
+
+
+def test_grouped_rows_decline_what_they_do_not_cover(monkeypatch):
+    if not torch.backends.mps.is_available():
+        pytest.skip("MPS only")
+    monkeypatch.setattr(glue, "_kernel", object())
+    monkeypatch.setattr(glue, "_original_block", lambda *a, **k: "original")
+    x = torch.zeros((1, 4, 6144), dtype=torch.bfloat16, device="mps")
+    with torch.inference_mode():
+        assert glue._block(_stand_in(2, 0), x, torch.zeros((1, 1, 6 * 6144), dtype=torch.bfloat16, device="mps"), None, None, 2) == "original"
+        monkeypatch.setenv("ASFP8_KREA2_ROWS", "0")
+        assert glue._block(_stand_in(2, 0), x, torch.zeros((2, 1, 6 * 6144), dtype=torch.bfloat16, device="mps"), None, None, 2) == "original"

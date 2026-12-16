@@ -70,3 +70,40 @@ def test_dequantize_nvfp4_mps_matches_cpu():
     assert out.device.type == "mps"
     rel = ((out.cpu().float() - ref.float()).abs().max() / (ref.float().abs().max() + 1e-9)).item()
     assert rel < 1e-3, f"NVFP4 MPS dequant rel error {rel:.4e}"
+
+
+@pytest.mark.parametrize("shape", [(128, 64), (130, 1088), (515, 3840), (1, 16), (257, 80)])
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32])
+@pytest.mark.parametrize("hi_first", [True, False])
+def test_nvfp4_metal_decode_equals_the_cpu(shape, dtype, hi_first):
+    quantization = pytest.importorskip("comfy_kitchen.backends.eager.quantization")
+    if not torch.backends.mps.is_available():
+        pytest.skip("MPS only")
+    n, k = shape
+    g = torch.Generator().manual_seed(n + k)
+    codes = torch.randint(0, 256, (n, k // 2), generator=g, dtype=torch.uint8)
+    blocks = ((n + 127) // 128) * ((k // 16 + 3) // 4) * 512
+    scales = torch.randint(0, 127, (blocks,), generator=g, dtype=torch.uint8)      # every finite scale, denormals too
+    scales = scales.view(torch.float8_e4m3fn).reshape(((n + 127) // 128) * 128, -1)
+    tensor_scale = torch.tensor(0.0123456789)
+    original = quantization.dequantize_nvfp4
+    while getattr(original, "__closure__", None) and "wrapped" in original.__name__:
+        original = next(c.cell_contents for c in original.__closure__ if callable(c.cell_contents))
+    want = original(codes, tensor_scale, scales, dtype, hi_first)
+    got = ck._nvfp4_on_mps(codes.to("mps"), tensor_scale.to("mps"), scales.view(torch.uint8).to("mps").view(torch.float8_e4m3fn), dtype, hi_first)
+    raw = torch.int16 if dtype == torch.bfloat16 else torch.int32
+    assert got is not None and torch.equal(got.cpu().view(raw), want.contiguous().view(raw))
+
+
+def test_nvfp4_declines_what_it_does_not_cover(monkeypatch):
+    if not torch.backends.mps.is_available():
+        pytest.skip("MPS only")
+    codes = torch.zeros((16, 16), dtype=torch.uint8, device="mps")
+    scales = torch.zeros(512, dtype=torch.uint8, device="mps").view(torch.float8_e4m3fn)
+    one = torch.ones(())
+    assert ck._nvfp4_on_mps(codes, one, scales) is not None
+    assert ck._nvfp4_on_mps(codes, one, scales, torch.float16) is None
+    assert ck._nvfp4_on_mps(codes.t(), one, scales) is None
+    assert ck._nvfp4_on_mps(codes, one, scales[:256]) is None
+    monkeypatch.setenv("ASFP8_NVFP4_MPS", "0")
+    assert ck._nvfp4_on_mps(codes, one, scales) is None

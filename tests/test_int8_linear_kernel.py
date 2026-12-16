@@ -13,6 +13,11 @@ from types import ModuleType
 import pytest
 import torch
 
+try:    # before any test replaces `comfy` in sys.modules: a first import under that stand-in fails half way
+    import comfy_kitchen.backends.eager.quantization  # noqa: F401
+except ImportError:
+    pass
+
 from _patches import int8_linear_kernel_mps as patch
 
 _run_integration = os.environ.get("ASFP8_INT8_EXT") == "1"
@@ -1140,3 +1145,126 @@ def test_plain_linear_input_act_falls_back(monkeypatch, linear_input_act_wrapper
     kwargs = {"residual": object()} if case == "residual kwargs" else {}
     assert ops.linear_input_act(*args, **kwargs) is fallback
     assert calls == [(args, kwargs)]
+
+
+class _Marker(torch.nn.Module):
+    def forward(self, x):
+        return ("linear", x)
+
+
+def test_linear_input_act_gelu_takes_the_module_call_when_the_kernel_runs_the_layer(
+        monkeypatch, linear_input_act_wrapper):
+    ops, calls, fallback = linear_input_act_wrapper
+    ops._eager_input_act = lambda x, act: (act, x)
+    linear, x = _Marker(), object()
+    monkeypatch.setattr(patch, "_kernel_takes", lambda layer, value: layer is linear)
+    assert ops.linear_input_act(linear, x, "gelu_tanh") == ("linear", ("gelu_tanh", x))
+    assert calls == []
+    # another layer, the kill switch, a runtime LoRA and the extended contract keep ComfyUI's branch
+    assert ops.linear_input_act(_Marker(), x, "gelu_tanh") is fallback
+    monkeypatch.setenv("ASFP8_INT8_DIRECT_LIA", "0")
+    assert ops.linear_input_act(linear, x, "gelu_tanh") is fallback
+    monkeypatch.delenv("ASFP8_INT8_DIRECT_LIA")
+    assert ops.linear_input_act(linear, x, "gelu_tanh", residual=object(), residual_scale=object()) is fallback
+    assert ops.linear_input_act(linear, x, "situ") is fallback
+    setattr(linear, patch._RUNTIME_LORA_ATTR, object())
+    assert ops.linear_input_act(linear, x, "gelu_tanh") is fallback
+    assert len(calls) == 5
+
+
+def test_kernel_takes_needs_a_patched_int8_layer(monkeypatch):
+    linear = torch.nn.Linear(4, 4)
+    monkeypatch.setattr(patch, "_kernel", object())
+    assert not patch._kernel_takes(linear, torch.zeros(2, 4))               # not on MPS, plain weight
+    monkeypatch.setattr(patch, "_kernel", None)
+    assert not patch._kernel_takes(linear, torch.zeros(2, 4))
+
+
+# ---- GELU in the first feed-forward layer's epilogue ----------------------------------------------------
+
+@requires_int8_ext
+@pytest.mark.parametrize("m,n,k", [(8300, 1024, 512), (200, 640, 256), (33, 130, 64)])
+@pytest.mark.parametrize("with_bias", [True, False])
+def test_gelu_epilogue_matches_the_separate_op(monkeypatch, m, n, k, with_bias):
+    """Long, main and small kernels, and the eager route taken without a bias: the bytes of gelu(linear(x))."""
+    pytest.importorskip("comfy_kitchen")
+    kernel = patch._load_kernel()
+    if kernel is None:
+        pytest.skip("native kernel unavailable")
+    monkeypatch.setattr(patch, "_kernel", kernel)
+    monkeypatch.setattr(patch, "_act_cache", None)
+    g = torch.Generator().manual_seed(m)
+    x = torch.randn((m, k), generator=g).to(torch.bfloat16).to("mps")
+    w = torch.randint(-127, 128, (n, k), generator=g, dtype=torch.int8).to("mps")
+    s = (torch.rand(n, generator=g) * 3e-3 + 1e-5).to("mps")
+    b = torch.randn(n, generator=g).to(torch.bfloat16).to("mps") if with_bias else None
+    with torch.inference_mode():
+        plain = patch._int8_linear_kernel(x, w, s, b, torch.bfloat16, False, 256)
+        act = {"applied": False}
+        token = patch._output_act.set(act)
+        try:
+            fused = patch._int8_linear_kernel(x, w, s, b, torch.bfloat16, False, 256)
+        finally:
+            patch._output_act.reset(token)
+        want = torch.nn.functional.gelu(plain, approximate="tanh")
+        assert act["applied"] and torch.equal(fused.view(torch.int16), want.view(torch.int16))
+        # and the kernel itself is untouched when nobody asks for the activation
+        assert torch.equal(patch._int8_linear_kernel(x, w, s, b, torch.bfloat16, False, 256).view(torch.int16), plain.view(torch.int16))
+
+
+class _Layer(torch.nn.Module):
+    def __init__(self, name, applies, log):
+        super().__init__()
+        self.name, self.applies, self.log = name, applies, log
+
+    def forward(self, x):
+        act = patch._output_act.get()
+        self.log.append((self.name, act is not None))
+        if act is not None and self.applies:
+            act["applied"] = True
+            return torch.nn.functional.gelu(x + 1, approximate="tanh")
+        return x + 1
+
+
+def _feed_forward(monkeypatch, applies=True, takes=lambda layer, x: True):
+    log = []
+    monkeypatch.setattr(patch, "_kernel_takes", takes)
+    fc1, fc2 = _Layer("fc1", applies, log), _Layer("fc2", False, log)
+    run = lambda x: patch.gelu_feed_forward(lambda module, value: "original", "module", fc1, fc2, x)
+    return fc1, fc2, log, run
+
+
+@pytest.mark.parametrize("applies", [True, False])
+def test_gelu_feed_forward_applies_it_exactly_once(monkeypatch, applies):
+    """Inside the first layer, or eagerly when that layer fell back; never around the second layer."""
+    _, _, log, run = _feed_forward(monkeypatch, applies)
+    x = torch.randn(3, 4).to(torch.bfloat16)
+    with torch.no_grad():
+        assert torch.equal(run(x), torch.nn.functional.gelu(x + 1, approximate="tanh") + 1)
+    assert log == [("fc1", True), ("fc2", False)] and patch._output_act.get() is None
+
+
+def test_gelu_feed_forward_keeps_the_original_for_other_layers(monkeypatch):
+    x = torch.zeros(2, 4, dtype=torch.bfloat16)
+    with torch.no_grad():
+        fc1, fc2, log, run = _feed_forward(monkeypatch)
+        setattr(fc1, patch._RUNTIME_LORA_ATTR, object())        # a LoRA adds to the output before the GELU
+        assert run(x) == "original"
+        delattr(fc1, patch._RUNTIME_LORA_ATTR)
+        hook = fc1.register_forward_hook(lambda *a: None)
+        assert run(x) == "original"
+        hook.remove()
+        assert run(x.float()) == "original"
+        monkeypatch.setenv("ASFP8_INT8_GELU", "0")
+        assert run(x) == "original"
+        monkeypatch.delenv("ASFP8_INT8_GELU")
+        assert _feed_forward(monkeypatch, takes=lambda layer, value: layer.name == "fc1")[3](x) == "original"
+    assert run(x) == "original" and log == []                   # gradients enabled
+
+
+def test_gelu_state_is_cleared_after_an_error(monkeypatch):
+    _, _, _, run = _feed_forward(monkeypatch)
+    monkeypatch.setattr(_Layer, "forward", lambda self, x: 1 / 0)
+    with torch.no_grad(), pytest.raises(ZeroDivisionError):
+        run(torch.zeros(2, 4, dtype=torch.bfloat16))
+    assert patch._output_act.get() is None

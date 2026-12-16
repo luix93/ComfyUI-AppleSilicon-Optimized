@@ -35,6 +35,7 @@ _CURRENT_RELEASES = ('2.14.1', '2.15.0')
 _library = None
 _half_library = None
 _h3_long_library = None
+_direct3d_libraries = {}
 _dead = False
 _calls = 0
 
@@ -208,7 +209,7 @@ def _source(dtype='bfloat', *, head_dim=128, cache_query=True, h3_long=False, sk
         body = body.replace(sig, sig + '\n    uint simd_lane [[thread_index_in_simdgroup]],')
         return (prefix + body + '\ninstantiate_kernel("masked_attn", prefill_attention_mpp, '
                 f'{dtype}, 64, 32, {head_dim}, 4, 1, true, false, true, bool);\n')
-    assert head_dim in (128, 256)
+    assert head_dim in (96, 128, 256)
     return (prefix + body + '\ninstantiate_kernel("custom_attn", prefill_attention_mpp, '
             f'{dtype}, 64, 32, {head_dim}, 4, 1, false, false, true, {dtype});\n')
 
@@ -273,6 +274,21 @@ def _trellis2(q, k):
             and os.environ.get('ASFP8_TRELLIS2_ATTN', '1') == '1')
 
 
+def _direct3d(q, k):
+    """Direct3D-V3 inside its sampler scope, FP16 (v1.0) or BF16 (v1.1) at 96 per head: split-window self-attention (8 heads, windows
+    from 4,096 tokens) and cross-attention (16 heads, queries against at least 1,024 image tokens)."""
+    from . import direct3d_fast
+    return (direct3d_fast.scope.get() and q.dtype in (torch.float16, torch.bfloat16) and q.shape[0] in (1, 2)
+            and q.shape[-1] == k.shape[-1] == 96 and q.shape[1] == k.shape[1] and q.shape[2] >= 4096
+            # self: measured 7-15% faster from 4,096 tokens, slower below about 3,000
+            # cross: 1.45x at 6,221 x 1,029, 1.5x at 25,373 x 4,101, 1.09x at 57,661 x 9,221
+            and ((q.shape[1] == 8 and q.shape[2] == k.shape[2])
+                 or (q.shape[1] == 16 and 1024 <= k.shape[2] <= q.shape[2]))
+            and os.environ.get('PYTORCH_MPS_FAST_MATH', '0') == '0'
+            and os.environ.get('ASFP8_DIRECT3D_FAST', '1') == '1'
+            and os.environ.get('ASFP8_DIRECT3D_ATTN', '1') == '1')
+
+
 def _yue2(q, k):
     from . import yue2_fast
     return (yue2_fast._acoustic_scope.get()
@@ -293,16 +309,18 @@ def _supports(q, k, v, kwargs, *, h3_protected=False):
         return False
     wan = _wan(q, k)
     trellis = _trellis2(q, k)
+    direct3d = _direct3d(q, k)
     # H3 long clips are validated through 65,536 tokens; other families keep
     # their existing limit. Kernel arithmetic and tile geometry are unchanged.
-    max_tokens = 65536 if q.shape[1] == k.shape[1] == 56 else 32768
-    dtype = torch.float16 if wan else torch.bfloat16
+    # Direct3D-V3's cross-attention is checked at 57,661 queries; its windows stay within 32,768.
+    max_tokens = 65536 if q.shape[1] == k.shape[1] == 56 or (direct3d and q.shape[1] == 16) else 32768
+    dtype = q.dtype if direct3d else torch.float16 if wan else torch.bfloat16
     if (any(t.dtype != dtype
             or t.ndim != 4 or t.stride(-1) != 1 for t in (q, k, v))
-            or (q.shape[0] != 1 and not (wan or trellis)) or q.shape[-1] != 128
+            or (q.shape[0] != 1 and not (wan or trellis or direct3d)) or q.shape[-1] != (96 if direct3d else 128)
             or not 2048 <= q.shape[2] <= max_tokens or k.shape != v.shape
             or k.shape[0] != q.shape[0] or k.shape[-1] != q.shape[-1]
-            or not (wan or trellis or _qwen_edit(q, k) or _qwen_large(q, k) or _ltx25(q, k) or _yue2(q, k) or (
+            or not (wan or trellis or direct3d or _qwen_edit(q, k) or _qwen_large(q, k) or _ltx25(q, k) or _yue2(q, k) or (
                 h3_protected and q.shape[1] == k.shape[1] == 56
                 and q.shape[2] <= k.shape[2] <= 65536
                 and current_torch()
@@ -346,6 +364,12 @@ def maybe_attention(q, k, v, *, output_bshd=False, h3_protected=False, **kwargs)
             if _h3_long_library is None:
                 _h3_long_library = torch.mps.compile_shader(_source(h3_long=True))
             library = _h3_long_library
+        elif _direct3d(q, k):
+            library = _direct3d_libraries.get(q.dtype)
+            if library is None:
+                name = 'half' if q.dtype == torch.float16 else 'bfloat'
+                library = _direct3d_libraries[q.dtype] = torch.mps.compile_shader(_source(name, head_dim=96))
+                print(f'[AppleSilicon-Optimized/mpp_qcache] exact Direct3D-V3 {name} query-load hoisting enabled.')
         elif wan:
             if _half_library is None:
                 _half_library = torch.mps.compile_shader(_source('half'))
@@ -357,9 +381,10 @@ def maybe_attention(q, k, v, *, output_bshd=False, h3_protected=False, **kwargs)
                 print('[AppleSilicon-Optimized/mpp_qcache] exact PyTorch MPP query-load hoisting enabled.')
             library = _library
         scale = kwargs.get('scale')
-        output_bshd = output_bshd and (wan or _qwen_edit(q, k) or _qwen_large(q, k) or _ltx25(q, k) or _yue2(q, k))
+        direct3d = _direct3d(q, k)
+        output_bshd = output_bshd and (wan or direct3d or _qwen_edit(q, k) or _qwen_large(q, k) or _ltx25(q, k) or _yue2(q, k))
         params = _parameters(tuple(q.shape), tuple(k.shape), q.stride(), k.stride(), v.stride(),
-                             128**-.5 if scale is None else float(scale), output_bshd)
+                             q.shape[-1]**-.5 if scale is None else float(scale), output_bshd)
         if output_bshd:
             out = torch.empty((q.shape[0], q.shape[2], q.shape[1], q.shape[3]),
                               device=q.device, dtype=q.dtype).transpose(1, 2)

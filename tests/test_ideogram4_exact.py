@@ -104,3 +104,32 @@ def test_output_tile_toggle(runtime, monkeypatch):
         assert out.shape == ref.shape == (1,18,4414,256)
         assert out.transpose(1,2).is_contiguous()
         bits(out,ref)
+
+
+@pytest.mark.parametrize('tokens', [2048, 2050, 4111, 7001])
+def test_output_split_at_other_lengths(runtime, monkeypatch, tokens):
+    """The full-width tile, two 128-channel passes and the shared softmax (default): all SDPA's bytes."""
+    with torch.inference_mode():
+        torch.manual_seed(tokens)
+        q,k,v = [torch.randn(1,tokens,18,256,device='mps',dtype=torch.bfloat16).transpose(1,2) for _ in range(3)]
+        ref=torch.nn.functional.scaled_dot_product_attention(q,k,v)
+        token=patch._scope.set(True)
+        try:
+            for form in ('0','1',None):
+                if form is None: monkeypatch.delenv('ASFP8_IDEOGRAM_ATTN_TILE',raising=False)
+                else: monkeypatch.setenv('ASFP8_IDEOGRAM_ATTN_TILE',form)
+                bits(patch.maybe_attention(q,k,v,output_bshd=True),ref)
+        finally:patch._scope.reset(token)
+        assert {256,128,'shared'} <= set(patch._attention_libraries)
+
+
+def test_shared_softmax_with_peaked_and_masked_like_rows(runtime):
+    """Rows whose maximum keeps moving exercise the rescale factors the follower receives."""
+    with torch.inference_mode():
+        torch.manual_seed(0)
+        q,k,v = [torch.randn(1,3000,18,256,device='mps',dtype=torch.bfloat16).transpose(1,2).contiguous() for _ in range(3)]
+        k=k*torch.linspace(.1,6,3000,device='mps',dtype=torch.bfloat16)[None,None,:,None]
+        token=patch._scope.set(True)
+        try: out=patch.maybe_attention(q,k,v,output_bshd=True)
+        finally: patch._scope.reset(token)
+        bits(out,torch.nn.functional.scaled_dot_product_attention(q,k,v))

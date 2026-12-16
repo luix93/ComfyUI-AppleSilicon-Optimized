@@ -125,6 +125,8 @@ def _fast_attn_forward(self, x, freqs=None, mask=None, transformer_options={}):
         # so hand the call back to the original (hook-aware) forward.
         or (("optimized_attention_override" in (transformer_options or {}))
             and _fallback("optimized_attention_override"))
+        # Seamless tiling wraps keys per query block inside the attention call.
+        or ((transformer_options or {}).get("torus") and _fallback("seamless tiling"))
         or (("block_index" in (transformer_options or {}) and any(
             (transformer_options.get("patches") or {}).get(name)
             for name in ("attn1_patch", "attn1_output_patch")))

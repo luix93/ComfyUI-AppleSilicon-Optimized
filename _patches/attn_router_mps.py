@@ -48,6 +48,9 @@ _default_masked = None
 # fp32 DINOv3 conditioning): every call then goes to the startup backend.
 from contextvars import ContextVar  # noqa: E402
 stock_default = ContextVar('asfp8_attn_stock_default', default=False)
+# Set by a model route whose reference is ComfyUI with PyTorch attention (Direct3D-V3's fp32 DINOv3
+# conditioning): every call then goes to ComfyUI's attention_pytorch, whatever the startup backend.
+pytorch_default = ContextVar('asfp8_attn_pytorch_default', default=False)
 _sub_quad = None
 _pytorch = None
 _flash_ok = False      # mtlflashattn SDPA reroute confirmed active
@@ -264,17 +267,44 @@ def _router_tensors(q, k, v, heads, mask=None, attn_precision=None,
         return fn(q, k, v, heads, mask=mask, attn_precision=attn_precision,
                   skip_reshape=skip_reshape,
                   skip_output_reshape=skip_output_reshape, **kwargs)
-    # Third-party attention hooks (comfy's wrap_attn contract): the stock
-    # implementations are wrap_attn-wrapped, so delegating with
-    # transformer_options intact fires the override exactly once. Our fast
-    # paths below would silently bypass it.
+    if pytorch_default.get():
+        return _pytorch(q, k, v, heads, mask=mask, attn_precision=attn_precision,
+                        skip_reshape=skip_reshape,
+                        skip_output_reshape=skip_output_reshape, **kwargs)
+    # Seamless tiling (core v0.49): wrap_attn splits the call into query blocks
+    # with their own wrapped keys before it looks at overrides. The same core
+    # function does it here, with this router as its dense backend.
     _topts = kwargs.get("transformer_options")
+    if _topts and _topts.get("torus") and "_inside_attn_wrapper" not in kwargs:
+        from comfy.ldm.modules.torus import torus_joint_attention, torus_match
+        _dim = 2 if skip_reshape else 1
+        _layout = torus_match(_topts["torus"], q.shape[_dim], k.shape[_dim])
+        if _layout is not None:
+            return torus_joint_attention(
+                _router, _router, _layout, q, k, v, heads, mask=mask,
+                attn_precision=attn_precision, skip_reshape=skip_reshape,
+                skip_output_reshape=skip_output_reshape, **kwargs)
+    # Third-party attention hooks (comfy's wrap_attn contract): an override on
+    # transformer_options fires exactly once per call and receives the function
+    # to run when it declines the call. Handing it ComfyUI's stock function
+    # would send every declined call to the startup default (sub-quadratic on
+    # MPS), which is what a sparse-attention node does for every call when its
+    # kernels are CUDA-only (BlockSparseAttention on FastPan2 or H3). So the
+    # override is called here with this router as its dense function.
+    # ASFP8_OVERRIDE_DENSE=0 restores the stock function.
     if _topts is not None and "optimized_attention_override" in _topts:
         _route_log("override", q, k, heads, mask, attn_precision, skip_reshape)
-        fn = _default if mask is None else _default_masked
-        return fn(q, k, v, heads, mask=mask, attn_precision=attn_precision,
-                  skip_reshape=skip_reshape,
-                  skip_output_reshape=skip_output_reshape, **kwargs)
+        override = _topts["optimized_attention_override"]
+        if (os.environ.get("ASFP8_OVERRIDE_DENSE", "1") != "1" or not callable(override)
+                or "_inside_attn_wrapper" in kwargs):
+            fn = _default if mask is None else _default_masked
+            return fn(q, k, v, heads, mask=mask, attn_precision=attn_precision,
+                      skip_reshape=skip_reshape,
+                      skip_output_reshape=skip_output_reshape, **kwargs)
+        return override(_override_dense, q, k, v, heads, mask=mask,
+                        attn_precision=attn_precision, skip_reshape=skip_reshape,
+                        skip_output_reshape=skip_output_reshape,
+                        _inside_attn_wrapper=True, **kwargs)
     if torch_attention.supports(q, k, v, heads, mask, attn_precision, skip_reshape):
         _route_log("pytorch214", q, k, heads, mask, attn_precision, skip_reshape)
         return torch_attention.attention(
@@ -389,6 +419,11 @@ def _router_tensors(q, k, v, heads, mask=None, attn_precision=None,
     return fn(q, k, v, heads, mask=mask, attn_precision=attn_precision,
               skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape,
               **kwargs)
+
+
+def _override_dense(q, k, v, heads, **kwargs):
+    """What an attention override gets as its dense function: this router, minus the override."""
+    return dense_without_override(None, q, k, v, heads, **kwargs)
 
 
 def _router(q, k, v, heads, mask=None, attn_precision=None,

@@ -30,7 +30,16 @@ def _budget():
         gib = float(os.environ.get('ASFP8_QWEN3VL_CACHE_GIB', '8'))
         if not math.isfinite(gib) or gib <= 0:
             return 0
-        return int(min(gib * 2**30, torch.mps.recommended_max_memory() * .10))
+        # Sized by the memory that is free now, not by a fixed share of the
+        # machine: a tenth of the working set left half of this encoder
+        # uncached on a 48 GB Mac.
+        import psutil
+        from . import textgen_cache
+        vm = psutil.virtual_memory()
+        room = textgen_cache.allowance(vm.available, vm.total,
+                                       torch.mps.current_allocated_memory(),
+                                       torch.mps.recommended_max_memory())
+        return int(min(gib * 2**30, room))
     except (ValueError, RuntimeError, AttributeError):
         return 0
 
@@ -125,6 +134,10 @@ def _generate(original, model, *args, **kwargs):
             or getattr(model, 'model_type', None) != 'qwen3vl_4b'
             or not isinstance(embeds, torch.Tensor) or embeds.device.type != 'mps'):
         return original(model, *args, **kwargs)
+    from . import textgen_cache
+    outer = textgen_cache._scope.get()
+    if outer is not None and outer.get('direct') is not None:
+        return original(model, *args, **kwargs)     # one-token steps read the INT8 weights there
     budget = _budget()
     from comfy_kitchen.tensor import QuantizedTensor
     modules = {id(m) for m in model.model.modules()

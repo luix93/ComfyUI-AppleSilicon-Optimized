@@ -30,6 +30,9 @@ _LLAMA_SHAS = {
     # ComfyUI v0.47.1: generation only (greedy penalties, decode RoPE for image positions,
     # token streaming, Qwen3-VL 2B config); Attention, RMSNorm and RoPE unchanged.
     '7e9450b978c822f70e93b1be6eba7b25b1a796cd088ef3833e4055a1c158c04f',
+    # ComfyUI v0.48.2: KV-cache storage/cast contexts, saved generation state and explicit
+    # layer taps reading the raw last layer; Attention, RMSNorm and RoPE unchanged.
+    '376e68fb7bae293aeb1a15bc83e4eaee31dbf70c69040ac75c21c40158749670',
 }
 _EAGER_SHA = '630a3d287bf602046935086f9d43eb6db2ec4971913a1cb3fb35bae6ea4ac9ee'
 _library = None

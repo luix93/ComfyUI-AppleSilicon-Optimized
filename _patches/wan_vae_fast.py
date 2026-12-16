@@ -147,8 +147,43 @@ def _fast_run_up(self, layer_idx, x_ref, feat_cache, feat_idx, out_chunks):
     self.run_up(layer_idx + 1, next_x_ref, feat_cache, feat_idx, out_chunks)
 
 
+_fine_libraries = {}
+fine_calls = 0
+
+
+def _fine_library(dtype):
+    """The one-value-per-thread channel RMS kernel for this dtype, or None."""
+    name = "bfloat" if dtype == torch.bfloat16 else "half"
+    if name not in _fine_libraries:
+        try:
+            from pathlib import Path
+            source = Path(__file__).with_suffix(".metal").read_text()
+            _fine_libraries[name] = torch.mps.compile_shader(source.replace("DTYPE", name))
+        except Exception as exc:
+            _fine_libraries[name] = None
+            print(f"{TAG} fine channel-RMS kernel unavailable ({exc!r}); using wan_ext's.")
+    return _fine_libraries[name]
+
+
+def _rms3(x, gamma, scale, eps, silu):
+    """Channel RMS_norm of a contiguous [B, C, S] tensor: same bytes from either kernel. The fine one keeps the
+    whole GPU busy at every decoder stage (wan_ext's is 1.3-29x slower at the Wan 2.1 and 2.2 shapes)."""
+    global fine_calls
+    if (os.environ.get("ASFP8_WAN_VAE_RMS_FINE", "1") == "1" and 0 < x.numel() < 2**31
+            and not torch.is_grad_enabled() and gamma.is_contiguous()):
+        library = _fine_library(x.dtype)
+        if library is not None:
+            b, c, s = x.shape
+            out = torch.empty_like(x)
+            library.chan_rms_fine(x, gamma, out, c, s, b, float(scale), float(eps), int(bool(silu)),
+                                  threads=b * ((s + 255) // 256) * 256, group_size=256)
+            fine_calls += 1
+            return out
+    return _kernel.chan_rms(x, gamma, scale, eps, silu)
+
+
 def _chan_rms(mod, x, silu):
-    """RMS_norm module via the wan_ext kernel; None if unsupported."""
+    """RMS_norm module via the channel RMS kernel; None if unsupported."""
     K = _kernel
     if (
         K is None
@@ -166,7 +201,7 @@ def _chan_rms(mod, x, silu):
     ga = g.reshape(C).to(x.dtype)
     sc = float(mod.scale)
     if x.is_contiguous():
-        return K.chan_rms(x.view(B, C, -1), ga, sc, 1e-12, silu).view(x.shape)
+        return _rms3(x.view(B, C, -1), ga, sc, 1e-12, silu).view(x.shape)
     # conv3d-decomposition outputs arrive as [B,C,T,H,W] transpose views of a
     # contiguous [B,T,C,H,W]; that layout IS [B*T, C, H*W] contiguous, which
     # the kernel reduces over C just as well. Result keeps the same strides.
@@ -174,7 +209,7 @@ def _chan_rms(mod, x, silu):
         xt = x.transpose(1, 2)
         if xt.is_contiguous():
             T, HW = x.shape[2], x.shape[3] * x.shape[4]
-            out = K.chan_rms(xt.reshape(B * T, C, HW), ga, sc, 1e-12, silu)
+            out = _rms3(xt.reshape(B * T, C, HW), ga, sc, 1e-12, silu)
             return out.view(B, T, C, x.shape[3], x.shape[4]).transpose(1, 2)
     return None
 

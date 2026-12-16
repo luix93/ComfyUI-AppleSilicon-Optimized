@@ -42,7 +42,10 @@ workflow's aspect ratio and latent alignment.
 - **Prompt expansion:** reuse prepared Qwen3.5-9B weights within one generation
   call. The tested cache uses about 16.7 GiB temporarily. Token generation,
   sampling parameters and RNG remain unchanged. The existing pack already
-  places this text encoder on MPS instead of stock's CPU placement.
+  places this text encoder on MPS instead of stock's CPU placement. Since
+  December 4, 2026 the general text-generation cache (`ASFP8_TEXTGEN_CACHE`,
+  see [settings](settings.md)) does this for every encoder and MTP mode; the
+  Flux.3 prompt cache below applies only when that one is switched off.
 
 The weight-cast hook exists only while a Flux.3 sampling or prompt-generation
 phase is active; the original cast function is restored afterward. Unrelated

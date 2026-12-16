@@ -35,6 +35,7 @@ functions, non-MPS) falls back to comfy's original forward unchanged.
 Opt-in: only active when ``ASFP8_INT8_EXT=1`` (the kernel build flag).
 """
 
+import functools
 import inspect
 import os
 import sys
@@ -152,11 +153,96 @@ def _load_kernel():
     return loader.module()
 
 
+_output_act = ContextVar("asfp8_int8_output_act", default=None)
+_gelu_tables = {}
+
+
+def _gelu_table(device):
+    """GELU (tanh) of every BF16 bit pattern, computed by the MPS op the models call."""
+    key = str(device)
+    if key not in _gelu_tables:
+        bits = torch.arange(65536, dtype=torch.int32).to(torch.int16).view(torch.bfloat16).to(device)
+        _gelu_tables[key] = torch.nn.functional.gelu(bits, approximate="tanh")
+    return _gelu_tables[key]
+
+
 def _int8_linear_prequant(
     x_8, x_scale, weight, weight_scale, bias, out_dtype, input_shape,
     split_tail=False,
 ):
     """Run the INT8 GEMM/epilogue from an already quantized activation."""
+    act = _output_act.get()
+    if act is None:
+        return _int8_linear_epilogue(x_8, x_scale, weight, weight_scale, bias, out_dtype, input_shape, split_tail)
+    # The caller wants gelu(linear(x)). The channelwise BF16 kernel applies it in its epilogue
+    # (a table behind the bias values); any other route gets the eager op afterwards.
+    act["applied"] = True
+    if (out_dtype == torch.bfloat16 and weight_scale.numel() == weight.shape[0]
+            and hasattr(_kernel, "i8_matmul2d_nt_fused_cs")):
+        n = weight.shape[0]
+        values = torch.zeros(n, device=weight.device, dtype=torch.bfloat16) if bias is None else bias.to(torch.bfloat16).reshape(-1)
+        # Adding +0 is not neutral for a -0 product, and GELU keeps the sign of zero: without a bias, stay eager.
+        if bias is not None and values.numel() == n:
+            return _int8_linear_epilogue(x_8, x_scale, weight, weight_scale,
+                                         torch.cat((values, _gelu_table(weight.device))), out_dtype, input_shape, split_tail)
+    out = _int8_linear_epilogue(x_8, x_scale, weight, weight_scale, bias, out_dtype, input_shape, split_tail)
+    return torch.nn.functional.gelu(out, approximate="tanh")
+
+
+def gelu_feed_forward(original, module, fc1, fc2, x):
+    """fc2(gelu_tanh(fc1(x))) with the GELU inside fc1's kernel; `original(module, x)` when a layer is not plain."""
+    if (os.environ.get("ASFP8_INT8_GELU", "1") != "1" or torch.is_grad_enabled()
+            or not isinstance(x, torch.Tensor) or x.dtype != torch.bfloat16
+            or not (_kernel_takes(fc1, x) and _kernel_takes(fc2, x))
+            or any(getattr(m, _RUNTIME_LORA_ATTR, None) is not None or m._forward_hooks or m._forward_pre_hooks
+                   or "forward" in m.__dict__ for m in (fc1, fc2))):
+        return original(module, x)
+    act = {"applied": False}
+    token = _output_act.set(act)
+    try:
+        y = fc1(x)
+    finally:
+        _output_act.reset(token)
+    if not act["applied"]:      # the layer took ComfyUI's own path
+        y = torch.nn.functional.gelu(y, approximate="tanh")
+    return fc2(y)
+
+
+def install_gelu_feed_forward():
+    """The GELU feed-forward of LTX, FastPan2 and Wan: `linear_input_act(fc2, fc1(x), "gelu_tanh")`."""
+    try:
+        import comfy.model_management as mm
+    except ImportError:
+        return
+
+    def wrap(cls, layers):
+        original = cls.forward
+        if getattr(original, "_asfp8_gelu", False):
+            return
+
+        @functools.wraps(original)
+        def forward(self, x):
+            if mm.in_training:
+                return original(self, x)
+            return gelu_feed_forward(original, self, *layers(self), x)
+        forward._asfp8_gelu = True
+        cls.forward = forward
+    try:
+        from comfy.ldm.lightricks import model as ltx
+        wrap(ltx.FeedForward, lambda m: (m.net[0].proj, m.net[2]))
+    except (ImportError, AttributeError):
+        pass
+    try:
+        from comfy.ldm.wan import model as wan
+        wrap(wan.WanFeedForward if hasattr(wan, "WanFeedForward") else wan.FeedForward, lambda m: (m[0], m[2]))
+    except (ImportError, AttributeError):
+        pass
+
+
+def _int8_linear_epilogue(
+    x_8, x_scale, weight, weight_scale, bias, out_dtype, input_shape,
+    split_tail=False,
+):
     weight_scale = weight_scale.view(-1)
 
     if out_dtype == torch.float16:
@@ -781,6 +867,34 @@ def _try_int8_swiglu_forward(linear, x):
         return None
 
 
+_DIRECT_INPUT_ACTS = ("gelu_tanh",)
+
+
+def _kernel_takes(linear, x):
+    """Whether Linear.forward will run this layer on the kernel W8A8 path (the
+    eligibility of _try_int8_kernel_forward, without doing the work)."""
+    if _kernel is None or stand_down.get():
+        return False
+    try:
+        from comfy_kitchen.tensor import QuantizedTensor
+    except Exception:
+        return False
+    if (not isinstance(x, torch.Tensor) or x.device.type != "mps"
+            or isinstance(x, QuantizedTensor)):
+        return False
+    w = getattr(linear, "weight", None)
+    if (not isinstance(w, QuantizedTensor)
+            or getattr(w, "_layout_cls", None) != "TensorWiseINT8Layout"):
+        return False
+    if (getattr(linear, "_full_precision_mm", False)
+            or getattr(linear, "comfy_force_cast_weights", False)
+            or len(getattr(linear, "weight_function", []))
+            or len(getattr(linear, "bias_function", []))):
+        return False
+    return (not getattr(w._params, "transposed", False)
+            and getattr(type(linear), "_asfp8_int8_patched", False))
+
+
 def _try_int8_kernel_forward(self, input):
     """Return the layer output via the kernel W8A8 path, or None to fall back.
 
@@ -821,6 +935,8 @@ def _try_int8_kernel_forward(self, input):
 
         return _int8_linear_kernel(input, qdata, scale, bias, input.dtype, convrot, gs)
     except Exception as e:
+        if _output_act.get() is not None:
+            _output_act.get()["applied"] = False     # the original forward recomputes without the activation
         # Never take down a render; fall back to comfy's original forward.
         # LATCH on Metal compile failures (e.g. a macOS beta changing the
         # tensor-ops API): without it every Linear call re-attempts the
@@ -970,6 +1086,17 @@ def install():
                 if (input_act is None and isinstance(linear, torch.nn.Module)
                         and os.environ.get("ASFP8_INT8_PLAIN_LIA", "1") == "1"):
                     return linear(x)
+                # ComfyUI's quantized branch for the other activations casts the
+                # weight for a requant and then, on MPS, lands on the very same
+                # linear(act(x)) it keeps as its last resort. Take that line
+                # directly when this Linear.forward route will run the layer:
+                # same bytes, without the per-call weight cast (FastPan2 and LTX
+                # feed-forward fc2 through "gelu_tanh").
+                if (input_act in _DIRECT_INPUT_ACTS and runtime_lora is None
+                        and isinstance(linear, torch.nn.Module)
+                        and os.environ.get("ASFP8_INT8_DIRECT_LIA", "1") == "1"
+                        and _kernel_takes(linear, x)):
+                    return linear(ops._eager_input_act(x, input_act))
                 if input_act == "swiglu" and runtime_lora is not None:
                     # Eligibility changes (dtype/device/layout/kill switch)
                     # must fall back through Linear.forward, not ComfyUI's
@@ -984,6 +1111,10 @@ def install():
         print(f"{TAG} could not wrap mixed_precision_ops: {e!r}")
         return
 
+    try:
+        install_gelu_feed_forward()
+    except Exception as e:      # the INT8 layers work without it
+        print(f"{TAG} GELU epilogue not installed: {e!r}")
     _installed = True
     print(
         f"{TAG} native INT8 convrot Linear registered on MPS for eligible layers "

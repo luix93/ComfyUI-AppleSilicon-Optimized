@@ -15,7 +15,7 @@ from threading import RLock
 import torch
 import psutil
 
-from . import flux2_glue, torch_mpp_qcache
+from . import flux2_glue, textgen_cache, torch_mpp_qcache
 
 _TAG = '[AppleSilicon-Optimized/flux3]'
 _installed = False
@@ -249,7 +249,9 @@ def _sample(original, flux_type, block_type, guider, *args, **kwargs):
 
 def _generate(original, model, *args, **kwargs):
     embeds = kwargs.get('embeds', args[0] if args else None)
-    if (not _enabled('PROMPT_CACHE') or getattr(model, 'model_type', '') != 'qwen35_9b'
+    # The general text-generation cache covers this call when it is active.
+    if (textgen_cache.active()
+            or not _enabled('PROMPT_CACHE') or getattr(model, 'model_type', '') != 'qwen35_9b'
             or not isinstance(embeds, torch.Tensor) or not embeds.is_mps
             or (getattr(model, 'mtp', None) is not None and kwargs.get('mtp', True))):
         return original(model, *args, **kwargs)
@@ -338,7 +340,10 @@ def install():
         from comfy.text_encoders.qwen35 import Qwen35
         # Reviewed builds retain the eager RoPE/SwiGLU arithmetic.
         # 0.2.42 changes CUDA/HIP kernels, sol_attn key lengths and HIP-only tiled INT8 weights.
-        if version('comfy-kitchen') not in ('0.2.37', '0.2.38', '0.2.39', '0.2.40', '0.2.41', '0.2.42'):
+        # 0.2.43 adds vsa2/spark attention, LoRA adapter ops and the tilelang backend, and raises
+        # the gated-delta slot count to 16; the eager RoPE and activation sources are unchanged.
+        # 0.2.44 adds Turing CUDA kernels and HIP priorities; eager sources unchanged.
+        if version('comfy-kitchen') not in ('0.2.37', '0.2.38', '0.2.39', '0.2.40', '0.2.41', '0.2.42', '0.2.43', '0.2.44'):
             return
     except (ImportError, ModuleNotFoundError):
         return

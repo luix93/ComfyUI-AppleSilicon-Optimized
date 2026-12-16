@@ -20,16 +20,18 @@ We replace the two eager functions with MPS-safe equivalents:
 
 Newer comfy_kitchen builds also ship microscaling layouts (NVFP4, MXFP8) whose
 dequant unswizzles fp8 block-scales with a reshape-after-transpose; MPS can't make a
-non-contiguous fp8 tensor contiguous ("Undefined type Float8_e4m3fn"), so those
-dequants (`dequantize_nvfp4` / `dequantize_mxfp8`) are rerouted through the CPU and
-the float result moved back. This is the path an NVFP4-quantized text encoder
-(e.g. LTX's Gemma3) hits at encode time.
+non-contiguous fp8 tensor contiguous ("Undefined type Float8_e4m3fn"). NVFP4, the
+path an NVFP4 text encoder (e.g. LTX's Gemma3) hits at encode time, has a Metal
+decode with the same bytes (`nvfp4_decode.metal`, `ASFP8_NVFP4_MPS=0` reverts);
+MXFP8 and anything the kernel does not cover go through the CPU.
 
 The registry resolves implementations via getattr() on the eager backend module
 at call time, so overwriting the attributes there is picked up by every dispatch.
 """
 
+import os
 import sys
+from pathlib import Path
 
 import torch
 
@@ -61,6 +63,46 @@ def _cpu_dequant_on_mps(orig):
         ckwargs = {k: (v.cpu() if isinstance(v, torch.Tensor) else v) for k, v in kwargs.items()}
         return orig(*cargs, **ckwargs).to(dev)
 
+    return wrapped
+
+
+_nvfp4_library = None
+_nvfp4_dead = False
+
+
+def _nvfp4_on_mps(qx, per_tensor_scale, block_scales, output_type=torch.bfloat16, hi_first=True):
+    """The NVFP4 decode in one Metal pass, same bytes as the CPU; None when not covered."""
+    global _nvfp4_library, _nvfp4_dead
+    if (_nvfp4_dead or os.environ.get("ASFP8_NVFP4_MPS", "1") != "1"
+            or qx.device.type != "mps" or qx.ndim != 2 or qx.dtype != torch.uint8 or not qx.is_contiguous()
+            or output_type not in (torch.bfloat16, torch.float32) or block_scales.device != qx.device
+            or block_scales.dtype != torch.float8_e4m3fn or not block_scales.is_contiguous()
+            or per_tensor_scale.numel() != 1 or per_tensor_scale.dtype not in (torch.float32, torch.bfloat16)):
+        return None
+    n, k = qx.shape[0], qx.shape[1] * 2
+    if k % 16 or block_scales.numel() != ((n + 127) // 128) * ((k // 16 + 3) // 4) * 512 or n * k >= 2**31:
+        return None
+    try:
+        if _nvfp4_library is None:
+            _nvfp4_library = torch.mps.compile_shader(Path(__file__).with_name("nvfp4_decode.metal").read_text())
+        out = torch.empty((n, k), device=qx.device, dtype=output_type)
+        kernel = _nvfp4_library.nvfp4_bfloat if output_type == torch.bfloat16 else _nvfp4_library.nvfp4_float
+        # the eager decode rounds the tensor scale to the output type before using it
+        kernel(qx, block_scales.view(torch.uint8), out, float(per_tensor_scale.to(output_type)), k, int(bool(hi_first)),
+               threads=(k // 16, n), group_size=(min(k // 16, 64), 1))
+        return out
+    except Exception as exc:
+        _nvfp4_dead = True
+        print(f"{TAG} NVFP4 Metal decode unavailable ({exc!r}); decoding on the CPU.")
+        return None
+
+
+def _nvfp4(orig):
+    on_cpu = _cpu_dequant_on_mps(orig)
+
+    def wrapped(qx, per_tensor_scale, block_scales, output_type=torch.bfloat16, hi_first=True):
+        out = _nvfp4_on_mps(qx, per_tensor_scale, block_scales, output_type, hi_first)
+        return on_cpu(qx, per_tensor_scale, block_scales, output_type, hi_first) if out is None else out
     return wrapped
 
 
@@ -110,10 +152,10 @@ def install():
         orig_fn = getattr(eager, fname, None)
         if orig_fn is None:
             continue
-        wrapped = _cpu_dequant_on_mps(orig_fn)
+        wrapped = (_nvfp4 if fname == "dequantize_nvfp4" else _cpu_dequant_on_mps)(orig_fn)
         for mod in (eager, qmod):
             setattr(mod, fname, wrapped)
         nvfp4_mxfp8.append(fname)
 
-    extra = f" (+ {', '.join(nvfp4_mxfp8)} via CPU)" if nvfp4_mxfp8 else ""
+    extra = f" (+ {', '.join(nvfp4_mxfp8)})" if nvfp4_mxfp8 else ""
     print(f"{TAG} patched comfy_kitchen eager FP8 dequantize/quantize for MPS{extra}.")

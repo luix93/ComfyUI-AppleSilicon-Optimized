@@ -418,13 +418,16 @@ kernel void int8_matmul_fused_small(
 // D[m,n] = OutT(float(C[m,n]) * (col_scale[n] * row_scale[m])) + OutT(bias[n]).
 // Matches the eager chunked epilogue for channelwise weight scales exactly:
 // torch computes (weight_scale[n] * x_scale[m]) FIRST, then multiplies C.
+// flags: 1 = add the bias, 2 = then replace the value by lut[its 16 bits]. The table follows the
+// N bias values in the same buffer; torch fills it with an activation over every BF16 input, so
+// activation(linear(x)) leaves the kernel with torch's own values and no second pass over memory.
 template <typename OutT>
 inline void nax_frag_store_dequant_cs(const thread int32_t *src, device OutT *dst,
                                       int ld, short2 sc, short off_m, short off_n,
                                       uint M, uint N, uint m_base, uint n_base,
                                       const device float *row_scale,
                                       const device float *col_scale,
-                                      const device OutT *bias, bool has_bias) {
+                                      const device OutT *bias, uint flags) {
   for (short i = 0; i < 2; i++) {
     for (short j = 0; j < kElemCols; j++) {
       uint mi = m_base + sc.y + off_m + i * kElemRowsJump;
@@ -433,8 +436,11 @@ inline void nax_frag_store_dequant_cs(const thread int32_t *src, device OutT *ds
         float s = col_scale[ni] * row_scale[mi];
         float acc = float(src[i * kElemCols + j]) * s;
         OutT r = bf16_rte(acc);
-        if (has_bias) {
+        if (flags & 1u) {
           r = bf16_rte(float(r) + float(bias[ni]));
+        }
+        if (flags & 2u) {
+          r = bias[N + uint(as_type<ushort>(r))];
         }
         dst[(sc.y + off_m + i * kElemRowsJump) * ld + (sc.x + off_n + j)] = r;
       }
@@ -500,7 +506,7 @@ kernel void int8_matmul_fused_cs(
       nax_frag_store_dequant_cs<bfloat>(c_frags[mm * TN + nn], Dp, int(N), sc,
                                         short(mm * 16), short(nn * 16), M, N,
                                         m_base, n_base, row_scale, col_scale,
-                                        bias, has_bias != 0u);
+                                        bias, has_bias);
 }
 
 // Krea2 1024-square projections on M5 Ultra: 64x128 output tiles with eight
@@ -536,7 +542,7 @@ kernel void int8_matmul_fused_cs_krea_1mp(
       nax_frag_store_dequant_cs<bfloat>(c_frags[mm * TN + nn], Dp, int(N), sc,
                                         short(mm * 16), short(nn * 16), M, N,
                                         m_base, n_base, row_scale, col_scale,
-                                        bias, has_bias != 0u);
+                                        bias, has_bias);
 }
 
 // Ideogram 1MP wide projections use the 64-row tile without the volatile
@@ -569,7 +575,7 @@ kernel void int8_matmul_fused_cs_ideogram_1mp(
       nax_frag_store_dequant_cs<bfloat>(c_frags[mm * TN + nn], Dp, int(N), sc,
                                         short(mm * 16), short(nn * 16), M, N,
                                         m_base, n_base, row_scale, col_scale,
-                                        bias, has_bias != 0u);
+                                        bias, has_bias);
 }
 
 // Long-M channelwise path. Removing the volatile load/compute scheduling
@@ -603,7 +609,7 @@ kernel void int8_matmul_fused_cs_long(
       nax_frag_store_dequant_cs<bfloat>(c_frags[mm * TN + nn], Dp, int(N), sc,
                                         short(mm * 16), short(nn * 16), M, N,
                                         m_base, n_base, row_scale, col_scale,
-                                        bias, has_bias != 0u);
+                                        bias, has_bias);
 }
 
 kernel void int8_matmul_fused_cs_qkv(
@@ -1153,7 +1159,7 @@ kernel void int8_matmul_fused_cs_small(
       nax_frag_store_dequant_cs<bfloat>(c_frags[mm * TN + nn], Dp, int(N), sc,
                                         short(mm * 16), short(nn * 16), M, N,
                                         m_base, n_base, row_scale, col_scale,
-                                        bias, has_bias != 0u);
+                                        bias, has_bias);
 }
 
 // FP16 VAE epilogue: round the scaled integer result to half BEFORE bias,
@@ -1848,8 +1854,11 @@ torch::Tensor i8_matmul2d_nt_fused_cs(torch::Tensor a_i8, torch::Tensor b_i8,
   torch::Tensor bias = has_bias
       ? bias_opt.value().to(torch::kBFloat16).contiguous()
       : torch::zeros({1}, a_i8.options().dtype(torch::kBFloat16));
+  // N + 65536 elements: the bias followed by an activation table over all BF16 bit patterns.
+  const bool has_lut = has_bias && bias.numel() == (int64_t)N + 65536;
   if (has_bias) {
-    TORCH_CHECK(bias.is_mps() && bias.numel() == N, "bias must be N MPS elements");
+    TORCH_CHECK(bias.is_mps() && (bias.numel() == N || has_lut),
+                "bias must be N MPS elements, optionally followed by a 65536-entry activation table");
   }
 
   // A 128-row main tile is intentionally wide enough to saturate the GPU,
@@ -1930,7 +1939,7 @@ torch::Tensor i8_matmul2d_nt_fused_cs(torch::Tensor a_i8, torch::Tensor b_i8,
   const NSUInteger cOff = col_scale.storage_offset() * col_scale.element_size();
   const NSUInteger biasOff = bias.storage_offset() * bias.element_size();
   uint Nu = (uint)N, Ku = (uint)K;
-  uint has_bias_u = has_bias ? 1u : 0u;
+  uint has_bias_u = (has_bias ? 1u : 0u) | (has_lut ? 2u : 0u);
 
   dispatch_sync(stream->queue(), ^(){
     @autoreleasepool {

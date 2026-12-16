@@ -23,6 +23,11 @@ __all__ = [
     "qwen_vl_vision",      # bounded dense attention for oversized Qwen vision inputs
     "qwen3vl_decode",       # exact generation-scoped INT8 weight reuse and vocabulary GEMV
     "mlx_textgen",          # patch #14 — MLX-backed Qwen3-VL TextGenerate (prompt expansion)
+    "textgen_cache",        # generation-scoped prepared weights for every text-generating encoder; drives
+    #   textgen_direct (one-token products from the INT8 / 4-bit weights) and textgen_block (fused Qwen layers)
+    "qwen35_decode",        # Qwen3.5 gated-delta decode step on live token slots only (exact)
+    "qwen35_delta_rule",    # Qwen3.5 gated-delta rule over whole sequences: two Metal loops (exact)
+    "ace_music_fast",       # ACE Music Flash: generation scope, fused token step, audio decoder activation (exact)
     # patch #15 (fp8_linear_mps, opt-in fp8-native F.linear) RETIRED — wrong seam:
     #   real ComfyUI fp8 routes through torch._scaled_mm (QuantizedTensor hides the fp8
     #   dtype so the F.linear gate never fired), and weight-only fp8 only won at tiny M.

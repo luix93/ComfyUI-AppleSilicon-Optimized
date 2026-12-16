@@ -4,6 +4,7 @@ Retains the original projections, attention arithmetic and BF16 rounding.
 RMSNorm uses PyTorch's FP32 reduction order while reading BF16 directly.
 """
 import os
+from pathlib import Path
 
 import torch
 
@@ -42,7 +43,64 @@ def _gate_residual(value, gate, residual):
     return residual + gate * value
 
 
+_rows_library = None
+_rows_dead = False
+
+
+def _rows(name, x, args, vectors, split, threads, group):
+    """One of krea2_rows.metal's kernels over every row of x [B, S, D]."""
+    global _rows_library
+    if _rows_library is None:
+        _rows_library = torch.mps.compile_shader(Path(__file__).with_name('krea2_rows.metal').read_text())
+    out = torch.empty_like(x)
+    getattr(_rows_library, name)(*args, out, *vectors, x.shape[1], x.shape[0],
+                                 x.shape[1] if split is None else split, threads=threads, group_size=group)
+    return out
+
+
+def _grouped_block(self, x, vec, freqs, mask, split, transformer_options):
+    """The block for a batch, or for edit mode (reference tokens modulated at timestep zero). None: not covered."""
+    global _rows_dead
+    b, s, d = x.shape
+    groups = b if split is None else 2 * b
+    if (_rows_dead or os.environ.get("ASFP8_KREA2_ROWS", "1") != "1" or d != 6144 or vec.shape != (groups, 1, 6 * d)
+            or not _bf16(vec) or split is not None and not 0 < split < s
+            or not _norm_ok(self.prenorm, d) or not _norm_ok(self.postnorm, d)):
+        return None
+    parts = self.mod(vec)
+    if any(t.shape != (groups, 1, d) or t.dtype != x.dtype or t.device != x.device for t in parts):
+        return None
+    sc, sh, gate, sc2, sh2, gate2 = (t.reshape(groups, d).contiguous() for t in parts)
+
+    def norm_mod(y, norm, scale, shift):
+        weight = norm.scale.to(device=x.device, dtype=torch.float32).contiguous()
+        return _rows('norm_mod_rows', y, (y, weight, scale, shift), (d, float(norm.eps)), split,
+                     b * s * 1024, 1024)
+
+    def residual(y, g, value):
+        if not _bf16(value) or value.shape != y.shape:      # a custom layer: ComfyUI's arithmetic
+            first, rest = g[:b, None], g[b:, None]
+            return y + value * (first if split is None else torch.cat((first.expand(b, split, d), rest.expand(b, s - split, d)), 1))
+        return _rows('gate_rows', y, (value, g, y), (d,), split, (d, b * s), (256, 1))
+    try:
+        pre = norm_mod(x, self.prenorm, sc, sh)
+    except Exception as exc:
+        _rows_dead = True
+        print(f"{TAG} grouped modulation unavailable ({exc!r}); keeping ComfyUI's block.")
+        return None
+    attn = self.attn(pre, freqs, mask, transformer_options=transformer_options)
+    del pre
+    x = residual(x, gate, attn)
+    del attn
+    mlp = self.mlp(norm_mod(x, self.postnorm, sc2, sh2))
+    return residual(x, gate2, mlp)
+
+
 def _block(self, x, vec, freqs, mask=None, timestep_zero_index=None, transformer_options={}):
+    if _enabled() and _bf16(x) and x.dim() == 3 and (x.shape[0] > 1 or timestep_zero_index is not None):
+        out = _grouped_block(self, x, vec, freqs, mask, timestep_zero_index, transformer_options)
+        if out is not None:
+            return out
     if (not _enabled() or not _bf16(x) or x.dim() != 3 or x.shape[0] != 1
             or x.shape[-1] != 6144 or timestep_zero_index is not None
             or vec.shape != (1, 1, 6 * 6144) or not _bf16(vec)

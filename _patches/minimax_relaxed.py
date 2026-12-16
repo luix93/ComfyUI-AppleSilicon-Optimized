@@ -50,6 +50,7 @@ def _eligible(q, k, v, heads, args, kwargs):
             or kwargs.get("attn_precision") is not None
             or not kwargs.get("skip_reshape", False)
             or "optimized_attention_override" in options
+            or options.get("torus")
             or "asfp8_dense_attention_backend" in options
             or torch.is_grad_enabled()):
         return False

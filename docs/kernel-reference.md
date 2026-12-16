@@ -226,6 +226,11 @@ Metal INT8 attention measured 0.89x/0.78x the fp16 kernel at Wan/LTX shapes.
   a fully in-kernel FWHT rotation (single pass, rounding-equivalent but not
   pixel-identical — and slightly slower than the matmul anyway; kept as an
   experiment). `=0` disables.
+- **GELU in the store epilogue** (`ASFP8_INT8_GELU`, on): in FastPan2, LTX and
+  Wan the feed-forward is INT8 layer → GELU → INT8 layer, with the activations
+  4–8× wider in between. The first layer's epilogue now stores `table[bits]`,
+  a GELU table PyTorch fills over all 65,536 BF16 values, so the separate pass
+  over memory is gone and the bytes stay (14.8 → 11.3 ms for 8,192 × 32,768).
 - **fp8-native `_scaled_mm`** (`ASFP8_FP8_EXT`): fp8×fp8 matmuls read fp8
   operands directly on the matrix units — no bf16 materialization —
   bit-exact, ~1.2–2.1× on FLUX/SD3.5-class shapes.
@@ -243,6 +248,84 @@ and the nearest-voxel grid scan with its brute-force fallback. Visit order,
 stack clamp, tie rules and float arithmetic mirror the torch code, so the
 results are identical; `tests/test_mesh_bake_mps.py` checks each against
 ComfyUI's function.
+
+The Direct3D-V3 nodes import the closest-point search by name, so they hold
+their own reference to it; that reference is replaced too. It computes the SDF
+of every stage's voxelization and was 60 of the 65 s a refine spent outside its
+samplers (conditioning 9.6 → 2.1 s, the two upsample stages 14.8 → 0.3 s and
+40.6 → 0.8 s).
+
+### Direct3D-V3 (`direct3d_fast`)
+
+A sparse SDF transformer: 1536 wide, 16 heads × 96 (FP16 in v1.0, BF16 in
+v1.1), self-attention
+split into cubic windows (half of the heads on a shifted grid), three stages
+with 6,221 / 25,398 / 57,809 tokens on the test mesh.
+
+- **INT8 stands down.** ComfyUI's own W8A16 path gives stock's bytes and is
+  faster for this model than the pack's W8A8 kernel (76 against 93 s for the
+  1536 stage).
+- **Attention** is PyTorch's MPP kernel with the query loads hoisted out of the
+  key loop, instantiated for 96-wide FP16 or BF16 heads: windows from 4,096 tokens
+  (7–15% faster per call) and cross-attention against the image tokens
+  (1.09–1.5×). Same arithmetic, same bytes.
+- **RoPE** on q and k is one Metal pass: per pair, two FP32 products and their
+  sum without FMA, rounded once to the input type, as Kitchen's eager chain does it.
+- **Window order.** Gathering q, k and v by window and scattering the result back
+  were index operations (11–18% of a step). Each is one copy kernel now, 3–5×
+  faster.
+- **DINOv3 encode** (fp32, 1,029 / 4,101 / 9,221 tokens) takes ComfyUI's PyTorch
+  attention at every length. The router's routes for long fp32 sequences
+  changed its bytes from 4,096 tokens and were not faster.
+
+With these, every node of the refine equals ComfyUI's own path run with
+`--use-pytorch-cross-attention`. `tests/test_direct3d_fast.py` checks the
+attention and RoPE bytes.
+
+### FastPan2 (`pan2_vsa2`, `pan2_fast`)
+
+PAN2 is 4096 wide, 32 heads × 128, 44 joint blocks with an 8× feed-forward. At
+1248 × 800 × 121 frames a block sees 30,225 video tokens plus the caption.
+
+- **VSA2 sparse attention (`pan2_vsa2`).** FastPan2 is trained with VSA2: per
+  head a router keeps the tile pairs that get exact attention (each 4 × 4 × 8
+  tile keeps 10% of the tiles on average, plus itself and the caption), and a
+  gated coarse branch between tile means covers the rest. ComfyUI's
+  `Model Sparse Attention` node runs it through `comfy_kitchen.vsa2_attn`, which
+  has compiled kernels for CUDA only, so on a Mac the node left every block on
+  dense attention. The pack runs the same operator on Metal. Kitchen's eager
+  definition supplies the layout, window and tile means, the score matmul, the
+  top-k and the coarse branch; three stages are kernels:
+  - router: softmax of each query window over the live key windows, summed per
+    key tile, one pass over the FP32 score rows;
+  - fine branch: PyTorch's M5 attention kernel walking each query tile's own
+    list of kept key tiles (the tile-list kernel of the H3 VSA operator, with
+    Kitchen's block order and an FP32 output);
+  - merge: `fine + gate * coarse` in FP32, one rounding to BF16, written back
+    in the caller's row order.
+
+  Against the eager definition on real FastPan2 inputs (blocks 0, 20 and 43):
+  the router's scores agree to 1e-8, the selected tile pairs are identical
+  (about 255,000 per call), and 91–92% of the output values are byte-equal with
+  the rest one BF16 step away. A call takes 43–45 ms where dense attention
+  takes 143 ms (PyTorch's kernel with cached query loads) and the eager
+  definition 3 s. The result is not the dense fallback's: the two differ by a
+  quarter of the output's magnitude per call, which is the coarse branch and
+  the sparsity the weights expect.
+- **Feed-forward.** The second layer reaches the INT8 kernel directly (see
+  `ASFP8_INT8_DIRECT_LIA`); before, ComfyUI's quantized branch cast the
+  4096 × 32768 weight on every call and then took the same path. Same bytes.
+- **q/k RMSNorm + RoPE (`pan2_fast`)** is the one-pass kernel Qwen-Image 2.1
+  uses: PyTorch's RMSNorm reduction, a materialised BF16 norm, then Kitchen's
+  rotation arithmetic. Same bytes as `comfy_kitchen.rms_rope`.
+- **Left eager:** the modulated LayerNorm (MPS's LayerNorm reduction has no
+  kernel equivalent) and GELU with the ConvRot rotation ahead of the second
+  feed-forward matmul.
+
+Per block: 352 → 194 ms. What is left: the feed-forward's two INT8 matmuls
+with GELU and the rotation between them (about 105 ms, the matmuls at about
+100 TMAC/s), the q/k/v projections (about 20 ms), 45 ms of sparse attention
+(fine branch 21 ms, router 19 ms) and 12 ms of LayerNorm.
 
 ### RelayVSR window attention (`relayvsr_fast`)
 
@@ -290,6 +373,13 @@ tensor layouts it hands attention) and falls back per call:
   materializes [B,F,C]→[B,L,C] repeats (220 MB a use, six uses per block);
   here they never exist — plus wide RMSNorm+RoPE written straight into
   attention layout.
+- **Ideogram 4 / 4.6 attention (December 15, 2026)**: 256 output channels do not
+  fit the registers next to the softmax tile, so PyTorch's kernel spills them
+  (13.5 TMAC/s against 47 for 128-wide heads). Two passes of 128 channels each
+  reached 24.6 but repeat Q × K and the softmax. Now a leader SIMD group
+  computes both once, adds its own 128 channels and passes the softmax tile and
+  rescale factors to a follower through threadgroup memory, one key block ahead,
+  with a single barrier per block: 34 TMAC/s, same bytes.
 - **Ideogram 4 (#32)**: fused qkv-split + per-head affine RMSNorm +
   interleaved-MRoPE split-half rotation (D≤512 via element-pair-per-thread),
   the tanh-gated norm/modulate/residual block glue, MRoPE freqs memoization
@@ -374,6 +464,16 @@ tensor layouts it hands attention) and falls back per call:
   (~14 tensor volumes per conv → ~4); and the causal chunk loops stream 16
   frames per pass instead of 2. Decode 16.8 s → 6.1 s, encode 6.5 s → ~4 s at
   512²×81f, parity 1–2 ulp.
+- **Channel RMS_norm, one value per thread (`wan_vae_fast.metal`)**: the
+  `chan_rms` kernel gives each GPU thread 32 spatial values, so a stage with
+  few spatial values and many channels (the 512- and 1024-channel stages of
+  the decoders) runs on a handful of threadgroups: at the Wan 2.2 decoder's
+  1024-channel stage it took 20 ms where PyTorch's own op takes 1.2 ms. The
+  same arithmetic with one spatial value per thread is byte-identical and
+  faster at every decoder shape of both VAEs (1.3–29× per call). The Wan 2.2
+  decode of a 121-frame 1248 × 800 clip went from 34.6 to 26.2 s; the
+  remaining 20 s is convolution. `ASFP8_WAN_VAE_RMS_FINE=0` restores the
+  earlier kernel.
 - **VAE slice_attention INT_MAX cap (#31, `ASFP8_VAE_SLICE_FIX`)**: comfy's
   VAE spatial attention sizes its query slices from free memory ALONE, but
   MPSGraph refuses any tensor over INT_MAX elements. At Wan-VAE 1024² video
@@ -520,6 +620,141 @@ Autoregressive prompt-expansion encoders (Krea2's Qwen3-VL, LTX's Gemma3) run
 token-by-token in Python on MPS (~1 s/token). With `mlx-vlm` installed, the
 generation loop routes through MLX's fused decode loop with GPU KV-cache;
 conditioning encode is untouched.
+
+### Text-generation weight cache
+
+Without MLX, the same loop runs in PyTorch on MPS. A quantized or scaled
+encoder is converted to floating weights inside `cast_bias_weight` on every
+forward, so each token repeated the conversion of the whole model.
+`textgen_cache` keeps those converted weights while one `CLIP.generate` call
+runs and releases them when it ends. It works at the cast, so it covers every
+encoder class and the MTP decode, and changes no arithmetic. See
+[the measurements](../benchmarks/m5-ultra-text-generation.md).
+
+### One-token decode from the quantized weights (`textgen_direct`, `textgen_block`)
+
+ComfyUI multiplies a text encoder at full precision: an INT8 ConvRot layer is
+decoded to a BF16 matrix first. `textgen_direct` reads the codes in the product
+instead and returns the same bytes, because it repeats what the two steps
+compute. What PyTorch 2.15 does on an M5, and how it was found:
+
+| Operation | Order reproduced | Source |
+|---|---|---|
+| weight decode, INT8 ConvRot | sequential fp32 sum of `q·scale·H`, rounded to BF16 | searched |
+| weight decode, 4-bit ConvRot | sums that fit fp32 exactly: any order | 8-bit significands over 7 binades |
+| `F.linear`, one row | 32 lanes of 8 consecutive channels, strides of 1,024 interleaved by 4, one fma chain each, `simd_sum` | PyTorch's `Gemv.h` |
+| `F.linear`, 2–8 rows | matrix unit: accumulators `c = 0..7` over channels `64c + 512i`; per 16 channels, `m = 0..3`: `acc += (t[2m]+t[2m+1]) + (t[2m+8]+t[2m+9])`; then `c = 0..7` in order | three-term probes |
+| Q × K, more than 128 keys | the same with two accumulators of 64 channels | three-term probes |
+| Q × K, up to 128 keys | 32 chains of 4 channels, adjacent tree | searched |
+| softmax | three forms by length (≤ 1,024, ≤ 2,048, longer) | PyTorch's `SoftMax.metal` |
+| P × V, 32 heads | 32, 64 or 128 interleaved fma chains, `simd_sum` per 32, partial sums in order | searched |
+| RMS norm | 4 values per thread, `simd_sum`, `simd_sum` | PyTorch's `RMSNorm.metal` |
+
+A *three-term probe* multiplies rows that hold only `1` at i, `2⁻²⁵` at j and
+`-1` at k: the small term survives exactly when i and k meet before j joins, so
+one product per (i, j, k) spells out the addition tree.
+
+The INT8 decode is a fast integer Hadamard, two weights per 32-bit register,
+then one multiplication by the scale. It agrees with the sequential fp32 sum on
+99.91–99.92% of the weights; the positions where it does not are found once per
+layer (while the prompt runs with the converted matrix) and kept as a list per
+row, 20–40 MiB for an 8B encoder. The 4-bit decode needs no list.
+
+A one-token step of a Qwen3-style layer is nine dispatches: RMS norm; q, k and v;
+q/k norm + RoPE + cache write; Q × K; softmax and P × V; output product +
+residual; RMS norm; gate, up and SiLU; down product + residual. ComfyUI's layer
+is about 33 and copies the whole key/value cache four times over for
+grouped-query attention. Qwen3.5 layers fuse norms, projections, SwiGLU and
+residuals around the existing decode kernels; its attention layers keep
+ComfyUI's attention.
+
+Guards: a self-test per weight format runs products that consist of rounding
+error only (the second half of each row is minus the first), where any other
+summation order shows; a machine that fails it keeps the converted path, or
+ComfyUI's attention. Each layer must reproduce `F.linear`, each fused layer
+ComfyUI's output once per shape and length range. Prepared lists do not keep a
+weight alive; a reloaded encoder is recognized by a checksum per row.
+
+### Qwen3.5 decode step
+
+Qwen3.5's linear-attention layers decode through Kitchen's
+`deltanet_conv_step_deferred` and `gated_delta_decode_deferred`, which are CUDA
+kernels with a PyTorch stand-in elsewhere. The stand-in keeps the control
+vector on the device and therefore replays all eight token slots per step.
+`qwen35_decode` reads the live slots from ComfyUI's host copy and runs the same
+PyTorch operations on those only; a dead slot's one effect on the bits
+(`-0.0` becoming `+0.0` in the state) is reproduced with a single addition.
+
+On top of that, `qwen35_decode.metal` runs the step as two kernels per layer:
+`conv_step` (one thread per channel) and `delta_decode` (one threadgroup per
+value head, one thread per state column; the delta rule is independent per
+column). They match MPS bit for bit by using its accumulation orders
+(128-term matrix product: 64 lanes of `fma(a[j+64], b[j+64], a[j]*b[j])`
+combined as an adjacent tree; RMS mean: 32 sequential lanes, adjacent tree),
+`precise` exp/log/sqrt, PyTorch's log1p for softplus, and BF16 lookup tables
+for the activations. A self-test against the PyTorch path gates them per layer
+shape. [Measurements and the full table](../benchmarks/m5-ultra-text-generation.md).
+
+ComfyUI uploads that control vector with a copy that does not wait, and reuses
+the host row two steps later; it waits for the earlier copy on CUDA only. On MPS
+the copy reads the host memory when the GPU gets to it, so a loop that reads
+tokens back less than every other step can replay the wrong tokens. The pack
+gives the copy a source nobody overwrites.
+
+### Qwen3.5 prompts: the chunked gated-delta rule (`qwen35_delta_rule`)
+
+A linear-attention layer that sees a whole sequence solves one 64 × 64 triangular
+system per 64-token chunk in 63 Python steps, then walks the chunks in order with
+about 15 operations each: some 1,000 GPU commands per layer for 2,000 tokens. Both
+loops are one kernel each. The operations around them stay PyTorch's, with the
+per-chunk ones issued once for all chunks.
+
+- **`solve`** keeps PyTorch's sum over a middle axis (`reduction_outer_small_dim`):
+  eight accumulators in turn, added in order.
+- **`recurrence`** carries the state through the chunks. MPS multiplies FP32
+  matrices of these shapes (64 and 128 wide) with one fused multiply-add chain per
+  element, in index order, batched or not; that was measured with three-term
+  probes. The state is independent per column, so a threadgroup takes 32 columns
+  and 16 SIMD groups share the rows.
+
+2,000 tokens: 9.8 → 3.0–3.5 ms per layer, 9,000 tokens: 39 → 13–15 ms. A random
+sequence is compared with the original first; a machine that adds differently
+keeps the loops.
+
+### ACE Music Flash (`ace_music_fast`)
+
+The language model is a looped Qwen3.5 2B: 32 layer passes per token, and 25 music
+tokens per second of audio on top of the plan and the ABC score.
+
+- **Scope.** "Generate Music" is an encode, not a `CLIP.generate`, so
+  `textgen_cache` did not cover it and every token converted the INT8 checkpoint
+  again (9 tokens/s). It owns a scope now.
+- **Fused step.** Once a stage's prompt is processed, a token is a fixed list of 276
+  kernel calls bound once, in place of several hundred operations. Projections are read
+  from the INT8 weights (`textgen_direct`).
+  - `delta_step`: causal convolution, gates, delta rule, RMS norm and gate of a
+    linear-attention layer. Nothing is rolled back in this model, so the state is
+    committed at once. Its sum of squares over a middle axis is
+    PyTorch's `reduction_outer`: 32 workers of four rows, folded 16, 8, 4, 2, 1
+    apart. This is the reduction the Qwen3.5 decode kernels still leave to PyTorch.
+  - `attention_in`, `_scores`, `_lse`, `_out`: the gated attention of every fourth
+    layer, which Kitchen's stand-in computes in FP32 over the whole cache
+    capacity. Q × K: 32 lanes, each the sum of two four-term products 128
+    channels apart, then an adjacent tree. P × V: 512 interleaved fused chains over
+    the keys, `simd_sum`, the 16 partial sums in order. The log-sum-exp follows
+    `ReduceOps.mm`'s split for the full capacity: from 2,048 slots, segments of at
+    most 64 values and a second pass.
+  - `inject`: what each pass of the loop adds at its start.
+- **Checks.** The two cores are compared with the PyTorch path on random data, the
+  attention with cancelling values at the stage's cache capacity. The first token
+  of every stage runs through both paths from the same caches; a difference
+  restores ComfyUI's caches and step.
+- **Decoder activation** `x + β sin²(αx)` on FP16 is one pass with a table of
+  sin² over every FP16 value, filled by PyTorch.
+
+An M5 Ultra spends 5.1 ms per token in these kernels, 3.4 of them reading 1.9 GB of
+INT8 weights. `tests/test_ace_music_fast.py` and `tests/test_qwen35_delta_rule.py`
+cover the bytes and the fallbacks.
 
 ## The compatibility layer (patches #1–#16)
 

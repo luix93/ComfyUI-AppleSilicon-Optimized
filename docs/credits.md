@@ -21,6 +21,12 @@ inventory; keep it and the referenced license files when redistributing.
   extend it to fp16, video sequence lengths, and native GQA. The QK→softmax→PV
   cooperative-tensor structure is his; the compile path, host dispatch, and
   tuning are ours. His MIT copyright is preserved in `flash41.mm`.
+- [ComfyUI-AppleSilicon-int8-Fast](https://github.com/Illuminus7/ComfyUI-AppleSilicon-int8-Fast)
+  (Illuminus7, MIT) — a sibling pack that grew from the same compatibility
+  layer. Reading it on December 15, 2026 pointed at the `linear_input_act`
+  seam: handing an eligible layer `layer(act(x))` instead of ComfyUI's
+  quantized branch. Our version is written against our own kernel route and
+  limited to the activation whose bytes we verified; no code was copied.
 - [Cider](https://github.com/Mininglamp-AI/cider) (Mininglamp, MIT) — the
   register-tiled cooperative-TensorOps int8 `matmul2d` that patch #17's GEMM
   is ported from, and the design reference for the staged/swizzled fragment

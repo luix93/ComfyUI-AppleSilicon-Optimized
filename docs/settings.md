@@ -21,10 +21,24 @@ Optional workflow approximations remain independently selectable.
 | `ASFP8_QWEN_VISION_SAFE` | 1 | bound oversized Qwen3-VL / Qwen3.5 vision basic-attention calls on MPS using query chunks; retains all pixels/keys and precision, but floating-point bytes can differ; small inputs and explicitly selected non-basic backends stay unchanged; `0` restores the unsafe original allocation behavior |
 | `ASFP8_QWEN_VISION_MEMORY_MB` | 512 | scratch-memory planning budget for the vision safeguard, clamped to 64–1024 MiB and reduced under memory pressure; not a cap on total model/process memory |
 | `ASFP8_QWEN3VL_DECODE` | 1 | exact native-PyTorch generation acceleration for Qwen3-VL 4B INT8 ConvRot; `0` restores the previous path; conditioning encode is unchanged |
-| `ASFP8_QWEN3VL_CACHE_GIB` | 8 | temporary converted-weight cache ceiling, additionally capped to 10% of Metal's recommended working set; `0` disables caching; released after generation, including errors |
+| `ASFP8_QWEN3VL_CACHE_GIB` | 8 | temporary converted-weight cache ceiling, additionally limited to the memory that is free when generation starts (before December 4: 10% of Metal's recommended working set, which left half of the encoder uncached on a 48 GB Mac); `0` disables caching; released after generation, including errors |
 | `ASFP8_QWEN3VL_HEAD` / `ASFP8_QWEN3VL_ROPE` | 1 | independently disable the exact single-token vocabulary/RoPE kernels with `0`; guarded to validated M5 Ultra / pinned PyTorch builds and supported shapes |
 | `ASFP8_QWEN3VL_GROUPED_PROJ` | 1 | group Q/K/V and gate/up projections during single-token Qwen3-VL 4B generation; retains native BF16 matrix execution and replaces separate cache allocations with packed views; validated M5 Ultra/build only |
 | `ASFP8_QWEN3VL_NORM_ROPE` | 1 | fuse single-token Q/K RMSNorm with the exact RoPE kernel; preserves BF16 intermediate rounding; source/build/hardware guarded; requires `ASFP8_QWEN3VL_ROPE=1` |
+| `ASFP8_TEXTGEN_CACHE` | 1 | keep the floating weights ComfyUI converts from a quantized or scaled text encoder for the length of one text-generation call, for every encoder and MTP mode, in place of converting the whole model again for each token; same conversion, arithmetic, sampling and tokens; `0` restores per-token conversion (the Flux.3 prompt cache then applies to Qwen3.5-9B with MTP off, as before) |
+| `ASFP8_TEXTGEN_CACHE_GIB` | automatic | ceiling for that cache. Unset, it takes about two bytes per converted parameter (17 GiB for Qwen3.5-9B) when that much is free after an OS reserve of max(6 GiB, 10% of RAM); ComfyUI is asked to unload an idle model first if needed. Layers that do not fit convert per token. `0` disables the cache |
+| `ASFP8_TEXTGEN_DIRECT` | 1 | generate text straight from the INT8 ConvRot or 4-bit weights instead of a converted BF16 copy, with the bytes of the converted path: one-token products read half or a quarter of the memory traffic and nothing is kept in memory for them. Used per layer only after it reproduced `F.linear`, and per machine only after a self-test on products that are pure rounding error; `0` restores the converted-weight cache for every encoder |
+| `ASFP8_TEXTGEN_DIRECT_BLOCK` | 1 | run a one-token step of a Qwen3, Qwen3-VL or Qwen3.5 layer as fused kernels (nine dispatches instead of about 33 for Qwen3); also for BF16 and FP8 checkpoints. Checked against ComfyUI's own layer once per shape and length range; `0` keeps ComfyUI's layer code |
+| `ASFP8_TEXTGEN_DIRECT_ROWS` | auto | steps with 2 to 8 rows (multi-token prediction). `auto` multiplies by a converted copy when one fits in free memory, which is faster, and reads the quantized weights when it does not; `1` never makes the copy (Qwen3.8-27B: 38 instead of 91 GiB, 6–8% slower); `0` always converts |
+| `ASFP8_TEXTGEN_TRIM` | auto | return PyTorch's idle Metal buffers to macOS after the conversions and after generation. `auto` does it only when available memory is under max(16 GiB, 15% of RAM); `1` always; `0` never |
+| `ASFP8_OVERRIDE_DENSE` | 1 | when a node installs an attention override (ComfyUI's `BlockSparseAttention`, for example) and that override declines a call, give it this pack's dense attention as the fallback in place of ComfyUI's startup default; on a Mac the sparse kernels are CUDA-only, so every call is declined. `0` restores the stock fallback |
+| `ASFP8_QWEN35_DECODE` | 1 | run Qwen3.5's gated-delta decode step (MOSS, H3 Image and Flux.3 prompt enhancers) on the live token slots only, in place of Kitchen's PyTorch stand-in that replays all eight; same operations and operand shapes, byte-identical state and output; `0` restores the stand-in |
+| `ASFP8_QWEN35_DECODE_KERNEL` | 1 | run that decode step as two Metal kernels per layer (conv step; gates, replay, delta rule, RMS norm and gate). They reproduce MPS's accumulation orders and math functions bit for bit and are kept only if a 20-step self-test against the PyTorch path matches on this machine; `0` keeps the PyTorch live-slot path |
+| `ASFP8_QWEN35_DECODE_CHECK` | 0 | `1` compares the host control vector with the device copy on every decode call and raises on a difference; slow, for validation |
+| `ASFP8_DELTA_RULE` | 1 | run the two loops of Qwen3.5's chunked gated-delta rule (prompt processing of every Qwen3.5 encoder, the ACE Music Flash DiT and text towers) as one Metal kernel each, 3× faster per layer with the same bytes; sequences under four 64-token chunks keep PyTorch's loops; `0` restores them everywhere |
+| `ASFP8_ACE_FAST` | 1 | ACE Music Flash: give "Generate Music" the prepared-weight scope that text generation has, run each token as fused kernels, and fuse the audio decoder's activation; `0` disables all three |
+| `ASFP8_ACE_STEP` | 1 | `0` keeps ComfyUI's own per-token step (about half the speed, same tokens) |
+| `ASFP8_ACE_SNAKE` | 1 | `0` keeps the five separate activation operations of the ACE audio decoder |
 | `ASFP8_DISABLE_MLX_TEXTGEN` | 0 | `1` uses native PyTorch for text-only generation instead of the existing optional MLX route; image-containing requests already use PyTorch |
 | `ASFP8_QWEN21_FAST` | on (under DIT_EXT) | exact Qwen-Image 2.1 fusions on the pinned validated M5 Ultra / PyTorch 2.14.0 and 2.14.1 builds; `0` retains the encoder fix and generic native paths |
 | `ASFP8_H3_HYBRID_DENSE` | `v3` | kernel for SOL Metal hybrid's protected layers: `v3` (Dense Metal) or `v1` (the original dense INT8 kernel, byte-identical to earlier hybrid output). Changes output, not speed. |
@@ -38,8 +52,9 @@ Optional workflow approximations remain independently selectable.
 | `ASFP8_CONV3D` | implied by native | conv3d → sliced conv2d + Wan VAE fast path |
 | `ASFP8_FLUX_FAST` / `KREA2_FAST` / `LTX_FAST` / `WAN_FAST` / `WAN_VAE_FAST` / `IDEOGRAM_FAST` / `MINIMAX_FAST` | on (under DIT_EXT/CONV3D) | per-architecture kill switches |
 | `ASFP8_KREA2_GLUE` | on | exact Krea2 normalization/modulation, residual, SwiGLU and attention-layout fusions; guarded to M5 Ultra / PyTorch 2.13–2.14 under KREA2_FAST |
+| `ASFP8_KREA2_ROWS` | 1 | the same normalization/modulation and residual fusions for batches and for edit mode (reference tokens modulated at timestep zero); `0` keeps ComfyUI's block for those |
 | `ASFP8_KREA2_GEMM_TILE` | 1 | exact M5 Ultra BF16 columnwise INT8 output tile for 1MP Krea2 shapes (M=4096…4352, K=6144, N=1536/6144); 0 restores the previous schedule |
-| `ASFP8_IDEOGRAM_ATTN_TILE` | 1 | exact M5 Ultra D=256 attention output-channel tiling for S=4096…4608; 0 restores the previous full-width output tile |
+| `ASFP8_IDEOGRAM_ATTN_TILE` | shared | exact D=256 attention for Ideogram 4 / 4.6: two SIMD groups own 128 output channels each and share one softmax (28% less time per call than two separate passes, 2,048 to 16,000 tokens). `1` runs the two separate passes (default until December 15, 2026), `0` PyTorch's full-width output tile; same bytes in all three |
 | `ASFP8_IDEOGRAM_GEMM_TILE` | 1 | exact M5 Ultra projection-specific INT8 scheduling for 1MP Ideogram shapes; 0 restores the previous schedule |
 | `ASFP8_KREA2_ATTN_SCHEDULE` | on | exact synchronized Morton attention schedule for M5 Ultra BF16 Krea2, B=1, 48Q/12KV, D=128, 8192–12287 tokens; other geometries keep their existing schedule |
 | `ASFP8_KREA2_FFN_PAIR` | 1 | exact Krea2 INT8 ConvRot gate/up projection pair with a direct SwiGLU store (same quantization, INT32 accumulation and BF16 rounding); 0 restores separate projections |
@@ -65,7 +80,16 @@ Optional workflow approximations remain independently selectable.
 | `ASFP8_TRELLIS2_FAST` | 1 | Trellis 2 / Pixal3D route on MPS (multi-view stride fix, exact query-cached self-attention, stock INT8 and DINOv3 attention); `0` restores stock behaviour, including the multi-view crash |
 | `ASFP8_TRELLIS2_INT8` | 0 | `1` keeps the pack's W8A8 INT8 kernel inside the Trellis 2 sampler (about 3 s faster on the small stages; changes bytes) |
 | `ASFP8_TRELLIS2_ATTN` | 1 | `0` keeps native SDPA for Trellis 2 self-attention instead of the exact query-cached kernel |
-| `ASFP8_MESH_BAKE` | 1 | Metal kernels for the mesh bake nodes' BVH ray casts, UV rasterizer and nearest-voxel search (same results as ComfyUI's torch loops); `0` restores the loops |
+| `ASFP8_DIRECT3D_FAST` | 1 | Direct3D-V3 route on MPS (exact query-cached window and cross attention, one-pass RoPE, PyTorch attention for the DINOv3 encode, stock INT8); `0` restores the pack's general routes |
+| `ASFP8_DIRECT3D_INT8` | 0 | `1` keeps the pack's W8A8 INT8 kernel inside the Direct3D-V3 sampler (slower here: 93 against 76 s for the 1536 stage; changes bytes) |
+| `ASFP8_DIRECT3D_ATTN` | 1 | `0` keeps native SDPA for Direct3D-V3 attention instead of the exact query-cached kernel |
+| `ASFP8_DIRECT3D_ROPE` | 1 | `0` keeps Kitchen's eager RoPE chain in Direct3D-V3 instead of the one-pass Metal kernel (same bytes) |
+| `ASFP8_DIRECT3D_WINDOWS` | 1 | move Direct3D-V3's rows between token and window order with one Metal copy each way; `0` keeps the index operations (same bytes) |
+| `ASFP8_DIRECT3D_DINO` | 1 | `0` sends Direct3D-V3's fp32 DINOv3 encode through the attention router again (changes bytes from 4,096 tokens, not faster) |
+| `ASFP8_PAN2_VSA2` | 1 | FastPan2: run the VSA2 sparse attention that ComfyUI's `Model Sparse Attention` node (method `vsa`) asks for on Metal. ComfyUI's own kernels for it are CUDA-only, so without this the node leaves every block on dense attention. `0` restores that dense fallback (bytes differ between the two: sparse is what the model is trained with) |
+| `ASFP8_PAN2_FAST` | 1 | FastPan2 exact glue (one-pass q/k RMSNorm + RoPE); `0` restores ComfyUI's functions |
+| `ASFP8_PAN2_ROPE` | 1 | `0` keeps Kitchen's eager q/k RMSNorm and RoPE in FastPan2 (same bytes) |
+| `ASFP8_MESH_BAKE` | 1 | Metal kernels for the mesh bake nodes' BVH ray casts, UV rasterizer and nearest-voxel search, and for the closest-point search of the Direct3D-V3 nodes (same results as ComfyUI's torch loops); `0` restores the loops |
 | `ASFP8_BINCOUNT_CPU` | 1 | unweighted `torch.bincount` on MPS tensors runs on the CPU (exact; MPS is ~4 µs per element); `0` restores PyTorch's path |
 | `ASFP8_RELAYVSR_FAST` | 1 | RelayVSR route (nightly `fca60fe7`+); `0` restores the stock window attention and INT8 behaviour |
 | `ASFP8_RELAYVSR_INT8` | 0 | `1` keeps the pack's W8A8 INT8 kernel in RelayVSR's keyframe DiT (slower there; changes bytes); default keeps ComfyUI's W8A16 path |
@@ -73,6 +97,9 @@ Optional workflow approximations remain independently selectable.
 | `ASFP8_RELAYVSR_MPP` | 1 | `0` keeps native SDPA for the batched tiles instead of the MPP kernel with block skipping (M5+) |
 | `ASFP8_RELAYVSR_BITMASK` | 1 | `0` passes the byte mask instead of the bit-packed mask; the DiT's clamped windows then return to Kitchen's loop |
 | `ASFP8_INT8_PLAIN_LIA` | 1 | ComfyUI `fca60fe7`+: keep `gate_up_proj(x)` (and its INT8 kernel route) for Llama's merged gate/up projection without a pre-norm; `0` uses upstream's `linear_input_act(…, None)` (YuE2 DiT about 3× slower on MPS, same bytes) |
+| `ASFP8_INT8_DIRECT_LIA` | 1 | `linear_input_act(layer, x, "gelu_tanh")` (the feed-forward's second layer in FastPan2, LTX and Wan) calls `layer(gelu(x))` directly when the INT8 kernel runs the layer; `0` goes through ComfyUI's quantized branch first, which casts the weight on every call and then reaches the same line (same bytes, FastPan2 15% slower per step) |
+| `ASFP8_INT8_GELU` | 1 | apply the GELU between the two INT8 layers of a feed-forward (FastPan2, LTX, Wan) inside the first layer's kernel, from a table PyTorch fills over all BF16 values; same bytes, one pass over the expanded activations less; `0` runs PyTorch's GELU |
+| `ASFP8_NVFP4_MPS` | 1 | decode NVFP4 weights in one Metal pass instead of on the CPU; same bytes (Gemma 3 12B FP4: 4.6 → 1.45 s per prompt); `0` restores the CPU |
 | `ASFP8_INT8_MLP_BRIDGE` | 1 | tiled H3 FC1 → SwiGLU/convrot/premax quant → FC2 bridge; exact relative to the native SwiGLU/convrot route, `0` restores its materialized tensors |
 | `ASFP8_INT8_MLP_LORA_TILE_ROWS` | 2048 | row scratch size for the exact standard-LoRA H3 FC1/SwiGLU/FC2 bridge; minimum/alignment 128 |
 | `ASFP8_MINIMAX_VAE_OVERLAP` | unset (reference 64) | approximate H3 video-VAE tile overlap; 32 is the tested faster setting |
@@ -85,6 +112,7 @@ Optional workflow approximations remain independently selectable.
 | `ASFP8_WAN_FP16_GEMM` / `ASFP8_WAN_ATTN` | on | independent switches for the Wan FP16 projection epilogue and exact attention optimization, under WAN_EXACT |
 | `ASFP8_WAN_CROSS_ATTN` | on | also use the exact Wan query-cache/layout kernel for 512-token text cross-attention; `0` keeps only its self-attention extension |
 | `ASFP8_WAN_VAE_CHUNK` | 16 | Wan VAE frames per causal pass (even, 2–32; lower caps decode memory peak) |
+| `ASFP8_WAN_VAE_RMS_FINE` | 1 | Wan VAE channel RMS_norm with one spatial value per GPU thread (same bytes, 1.3–29× faster per call than the 32-per-thread kernel at the Wan 2.1 and 2.2 decoder shapes); `0` uses the earlier kernel |
 | `ASFP8_FREE_MEM` | on | MPS free-memory accounting fix (patch #30) |
 | `ASFP8_VAE_SLICE_FIX` | on | VAE slice_attention INT_MAX cap (patch #31) |
 | `ASFP8_SEEDVR2_VAE_SYNC` | on | wait between SeedVR2 VAE spatial tiles and bound pending video residual blocks on MPS; scheduling-only protection remains enabled independently of native/relaxed flags |

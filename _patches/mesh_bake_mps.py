@@ -235,10 +235,12 @@ def install():
         wrapper._asfp8 = True
         return wrapper
 
-    # ComfyUI registers its built-in node files under their bare module name.
+    # ComfyUI registers its built-in node files under their bare module name. Direct3D-V3's nodes import the closest-point
+    # search by name (from a second copy of the module), so their own reference is replaced as well: it is the SDF of
+    # every stage's voxelization.
     for module in list(sys.modules.values()):
         path = getattr(module, "__file__", None) or ""
-        if not path.endswith("nodes_mesh_postprocess.py"):
+        if not path.endswith(("nodes_mesh_postprocess.py", "nodes_direct3d_v3.py")):
             continue
         for name, kernel in fast.items():
             original = getattr(module, name, None)

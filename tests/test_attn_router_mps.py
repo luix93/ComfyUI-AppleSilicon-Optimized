@@ -405,3 +405,100 @@ def test_dense_without_override_drops_the_wrap_attn_reentry_key(monkeypatch):
                                  _inside_attn_wrapper=True,
                                  transformer_options={})
     assert "_inside_attn_wrapper" not in seen
+
+
+# --- overrides installed by other nodes get this router as their dense function ---
+#
+# ComfyUI's BlockSparseAttention declines every call on MPS (its kernels are CUDA-only)
+# and runs the function it was handed. That must be this router, not the stock default.
+
+class _MpsLike:
+    """Just enough of a tensor for the router's first checks."""
+    device = type("D", (), {"type": "mps"})()
+
+
+def _override_setup(monkeypatch):
+    seen = {"stock": 0, "router": []}
+    monkeypatch.setattr(patch, "_default", lambda *a, **k: seen.__setitem__("stock", seen["stock"] + 1) or "stock", raising=False)
+    monkeypatch.setattr(patch, "_default_masked", lambda *a, **k: "stock-masked", raising=False)
+    monkeypatch.setattr(patch, "_installed", True, raising=False)
+    monkeypatch.setattr(patch, "_router", lambda q, k, v, heads, **kw: seen["router"].append(kw) or "fast-dense", raising=False)
+    monkeypatch.delenv("ASFP8_OVERRIDE_DENSE", raising=False)
+    return seen
+
+
+def test_declining_override_gets_the_router_as_its_dense_function(monkeypatch):
+    seen = _override_setup(monkeypatch)
+    fired = []
+
+    def override(func, q, k, v, heads, **kwargs):
+        fired.append(kwargs)
+        return func(q, k, v, heads, **kwargs)            # declines, as a CUDA-only sparse node does on MPS
+
+    options = {"optimized_attention_override": override, "block_index": 3}
+    q = _MpsLike()
+    out = patch._router_tensors(q, q, q, 32, skip_reshape=True, scale=0.5, transformer_options=options)
+    assert out == "fast-dense" and seen["stock"] == 0 and len(fired) == 1
+    assert fired[0]["_inside_attn_wrapper"] is True and fired[0]["skip_reshape"] is True
+    routed = seen["router"][0]
+    assert "optimized_attention_override" not in routed["transformer_options"]     # no second firing
+    assert routed["transformer_options"]["block_index"] == 3 and routed["scale"] == 0.5
+    assert "_inside_attn_wrapper" not in routed
+    assert "optimized_attention_override" in options                                # caller's dict untouched
+
+
+def test_override_that_handles_the_call_is_not_bypassed(monkeypatch):
+    seen = _override_setup(monkeypatch)
+    q = _MpsLike()
+    out = patch._router_tensors(q, q, q, 32, transformer_options={
+        "optimized_attention_override": lambda func, *a, **k: "sparse-result"})
+    assert out == "sparse-result" and seen["stock"] == 0 and not seen["router"]
+
+
+def test_override_dense_switch_and_reentry_keep_the_stock_function(monkeypatch):
+    seen = _override_setup(monkeypatch)
+    q = _MpsLike()
+    options = {"optimized_attention_override": lambda func, *a, **k: "override"}
+    monkeypatch.setenv("ASFP8_OVERRIDE_DENSE", "0")
+    assert patch._router_tensors(q, q, q, 32, transformer_options=options) == "stock"
+    monkeypatch.delenv("ASFP8_OVERRIDE_DENSE")
+    # already inside ComfyUI's own wrapper: do not fire the override a second time here
+    assert patch._router_tensors(q, q, q, 32, transformer_options=options, _inside_attn_wrapper=True) == "stock"
+    assert seen["stock"] == 2
+
+
+@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="requires an MPS (Apple Silicon) device")
+@pytest.mark.parametrize("skip_reshape", [True, False])
+def test_seamless_tiling_wraps_through_the_router(monkeypatch, skip_reshape):
+    """The router replaces wrap_attn's function, so it has to apply the core's wrapped-key layout itself."""
+    torus = pytest.importorskip("comfy.ldm.modules.torus")
+    attention = pytest.importorskip("comfy.ldm.modules.attention")
+    from comfy.ldm.flux.layers import EmbedND
+    if not patch._prepare_backend():
+        pytest.skip("ComfyUI attention backends unavailable")
+    monkeypatch.setenv("ASFP8_ATTN_BACKEND", "pytorch")
+    heads, dim, text, h, w = 4, 64, 12, 32, 32     # more than 8 text rows: shorter calls use another backend
+    ids = torch.zeros(1, h * w, 3, device="mps")
+    ids[0, :, 1] = torch.arange(h, device="mps").repeat_interleave(w)
+    ids[0, :, 2] = torch.arange(w, device="mps").repeat(h)
+    pe = EmbedND(dim=dim, theta=10000, axes_dim=[16, 24, 24])(ids)[0, 0]
+    n = text + h * w
+    layout = torus.torus_layout(n, [(text, 1)], [(0, text)], (1, h, w), (True, True), pe)
+    generator = torch.Generator("cpu").manual_seed(3)
+    shape = (1, heads, n, dim) if skip_reshape else (1, n, heads * dim)
+    q, k, v = (torch.randn(shape, generator=generator).to("mps", torch.bfloat16) for _ in range(3))
+    options = {"torus": [layout], "block_index": 2}
+    fired = []
+
+    def override(func, *args, **kwargs):
+        fired.append(args[0].shape)
+        return func(*args, **kwargs)
+
+    got = patch._router_tensors(q, k, v, heads, skip_reshape=skip_reshape, transformer_options=dict(options))
+    want = attention.attention_pytorch(q, k, v, heads, skip_reshape=skip_reshape, transformer_options=dict(options))
+    plain = patch._router_tensors(q, k, v, heads, skip_reshape=skip_reshape, transformer_options={"block_index": 2})
+    assert got.shape == want.shape and torch.equal(got, want)
+    assert not torch.equal(got, plain)
+    patch._router_tensors(q, k, v, heads, skip_reshape=skip_reshape,
+                          transformer_options={**options, "optimized_attention_override": override})
+    assert len(fired) == 1                                  # only the text rows, as in wrap_attn

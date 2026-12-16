@@ -23,6 +23,9 @@ _CURRENT_VAE_SHAS = {
     # plan keeps one-frame head/tail chunks and the previous slice sizes. ResnetBlock3D, the
     # causal convolutions, norms and CausalMemoryCache.pop are unchanged.
     '71def8d8f3ad8c2023f510a3ab8bb5310c4c266960da1bd4fc068692e0b3149f',
+    # ComfyUI v0.48.2: frame-chunked stages park their waiting pieces in host memory on CUDA
+    # only (the MPS/CPU encode crash fix); the stage arithmetic is unchanged.
+    '9d8ad3ef1d1ae2758db545d46b61c96921cc007bc44724ad19ffa312028baec6',
 }
 
 

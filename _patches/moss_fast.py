@@ -55,6 +55,9 @@ _OPS_HASHES = {
     # prefetch check and plain input dtype for quantized inputs; uncombined linear_input_act,
     # _eager_input_act and the non-VBAR cast path are unchanged.
     'fea8afe85306f4e6d5332ad85854c71a5ac9fd74de1aee3195da8ea176de6e5d',
+    # ComfyUI v0.49.1: linear_input_act sends a quantized weight whose dtype differs from the input
+    # straight to eager activation + Linear.forward (what this route does already); casts unchanged.
+    'dadb088382236a9755258439e51daf709887e3cc1ea6956f1680b29894c246aa',
 }
 _BLOCK_HASH = 'c6f63b080fee07147e43608d17b499f3adf7ada81c600b9d65f6b61f23e56998'
 _MODEL_HASH = 'c70010e9e51ef21ddd5396ed971c68d6c0c225525cf3ae7cebb79d1071c7f22f'
@@ -65,6 +68,9 @@ _MODEL_HASHES = {
     # ComfyUI v0.43: edit references, K/V cache and attention bias added; without them the
     # text-to-image arithmetic is unchanged. Those inputs keep the upstream path.
     '3996d11d7a271c35b87eea19906c3dc6819ed2a891d875485a78a8255652abb9',
+    # ComfyUI v0.49.1: seamless tiling layout added; without the option nothing changes, with it
+    # joined CFG and the direct attention kernels stand down.
+    '95bd605a960147b269215cc8800994caeb01e8b5d2cc217448866e647e8ca6f5',
 }
 _ROPE_HASH = '630a3d287bf602046935086f9d43eb6db2ec4971913a1cb3fb35bae6ea4ac9ee'
 _ADALN_HASH = '0de0af829d63679300911c8765d12a4ddc05be3755f5dd1f6fb8566bd9c3a160'
@@ -289,6 +295,7 @@ def _optimized_attention(original, q, k, v, heads, **kwargs):
             or kwargs.get('mask') is not None
             or getattr(preferred, 'function', None) is not None
             or options.get('optimized_attention_override')
+            or options.get('torus')
             or not all(hasattr(t, 'peek') for t in (q, k, v))):
         return original(q, k, v, heads, **kwargs)
     tensors = [t.peek() for t in (q, k, v)]
@@ -604,6 +611,7 @@ def _joined_forward(original, m, model, x, timestep, context, transformer_option
     if (not _joining() or x.shape[0] != 2 or len(lengths) != 2
             or not all(layer.fused_qkv for layer in model.layers) or not _int8_projections(model)
             or transformer_options.get('patches_replace', {}).get('dit')
+            or transformer_options.get('seamless_tiling')
             or not torch.equal(timestep[0], timestep[1])):
         # Separate branch calls, exactly as unjoined CFG would run them.
         return torch.cat([original(model, x[j:j + 1], timestep[j:j + 1], context[j:j + 1, :n],
@@ -710,7 +718,10 @@ def install():
         # 0.2.41 adds window_attention/memmove and CUDA kernels; eager RoPE/AdaLN unchanged.
         # 0.2.42 changes CUDA/HIP kernels, sol_attn key lengths and HIP-only tiled INT8 weights;
         # the eager RoPE/AdaLN sources are byte-identical (hash-checked below).
-        if version('comfy-kitchen') not in ('0.2.38', '0.2.39', '0.2.40', '0.2.41', '0.2.42'):
+        # 0.2.43 adds vsa2/spark attention, LoRA adapter ops and the tilelang backend; eager
+        # RoPE/AdaLN are again byte-identical.
+        # 0.2.44 adds Turing CUDA kernels and HIP priorities; eager RoPE/AdaLN byte-identical.
+        if version('comfy-kitchen') not in ('0.2.38', '0.2.39', '0.2.40', '0.2.41', '0.2.42', '0.2.43', '0.2.44'):
             return
         import comfy.ldm.moss_image.model as m
         import comfy.ops as ops

@@ -60,7 +60,35 @@ gives equal timings. 2.15 adds two gains: FP8 weight decode through the new
 native MPS cast (2.3–44× faster, same bytes) and YuE2 about 7% faster. See the
 [PyTorch 2.15 report](benchmarks/m5-ultra-torch215-nov09.md).
 
-**Latest core check: ComfyUI v0.47.1** (December 2), with **PyTorch 2.15.0 /
+**Latest core check: ComfyUI v0.49.1** (December 16), with **PyTorch 2.15.0 /
+Kitchen 0.2.44**. All 35 cases repeat their bytes and equal the v0.48.2 run in every
+hashed output, and 13 stock-reference cases equal stock ComfyUI on this core. Timings
+are level or slightly better. Guards reopened after review: Kitchen 0.2.44 (Flux.3,
+MOSS), `ops.py` and the MOSS model source; the core's new Seamless Tiling node is
+carried through the pack's attention routes. New models in this core: ACE Music v1
+Flash writes a one-minute song in 20 s, Direct3D-V3-1.1 refines a mesh in 122 s and
+SenseNova-Realita runs on the H3 route. The suite and the new models were also timed
+without the pack:
+[patched vs unpatched](benchmarks/m5-ultra-comfy0491-dec16.md#unpatched-comfyui-on-this-core).
+See the [v0.49.1 report](benchmarks/m5-ultra-comfy0491-dec16.md).
+
+**Previous core check: ComfyUI v0.48.2** (December 14), with **PyTorch 2.15.0 /
+Kitchen 0.2.43**. All 35 cases repeat their bytes and 13 stock-reference cases
+equal stock ComfyUI on this core; Ideogram 4 and BiRefNet change bytes against
+v0.47.1 from upstream changes. Guards reopened after review: Kitchen 0.2.43
+(Flux.3, MOSS), `llama.py` (YuE2 RoPE), the SeedVR2 VAE source. Timings are
+flat against v0.47.1: 32 of 35 cases within 1.7% or faster, and the YuE2 and
+H3 cases that read 1–3% slower are equal when both cores run in one session.
+The suite was also timed on v0.48.2 without the pack:
+[patched vs unpatched](benchmarks/m5-ultra-comfy0482-dec14.md#unpatched-comfyui-on-this-core).
+Models new in this core: Ideogram 4.6 runs 1.5–1.9× faster than unpatched,
+Direct3D-V3 3.8× (396–405 → 105–106 s, equal to ComfyUI's own path), BiRefNet
+v2 11–20×, and FastPan2 completes in 132 s with the VSA2 sparse attention it
+is trained with running on Metal (ComfyUI on a Mac falls back to dense)
+([report](benchmarks/m5-ultra-new-models-dec14.md)). See the
+[v0.48.2 report](benchmarks/m5-ultra-comfy0482-dec14.md).
+
+**Earlier core check: ComfyUI v0.47.1** (December 2), with **PyTorch 2.15.0 /
 Kitchen 0.2.42 / frontend 1.59.15**. All 35 cases repeat their bytes, the core
 changes no tested output, and 13 stock-reference cases equal stock ComfyUI on
 this core. The suite was also timed on v0.47.1 without the pack in the same
@@ -469,8 +497,38 @@ includes previous-version timings, the four guard repairs and numerical scope.
   compares the previous pack with the corrected pack, not stock ComfyUI, and
   excludes video loading/export. [Report](benchmarks/m5-ultra-sam3.md).
 
+### Prompt enhancers (text generation)
+
+`Generate Text` nodes run the text encoder as a language model, token by token.
+ComfyUI converts a quantized encoder to floating weights again for every token.
+The pack reads the INT8 or 4-bit weights directly in the matrix product and gets
+the same bytes, so there is no conversion and no second copy in memory; Qwen's
+layers also run as fused kernels. Tokens are identical to the converted path.
+
+| Encoder (workflow) | Unpatched | Pack | Peak memory, pack |
+|---|---:|---:|---:|
+| Qwen3-VL 8B INT8 ConvRot (Ideogram 4.6 magic prompt) | 0.7 tok/s | **53–60 tok/s** | 17 GiB (was 31) |
+| Qwen3-VL 4B INT8 ConvRot / FP8 scaled | 1.3 / 2.4 | **79 / 74** | 7 / 14 GiB |
+| Qwen3 4B BF16 | 6.0 | **79** | 9 GiB |
+| Qwen3.5-9B INT8 ConvRot (MOSS Turbo) | 1.0 | **38–44** | 37 GiB, or 22 without a copy |
+| Qwen3.5-9B INT8 ConvRot, thinking (H3 Image) | 0.7 | **35–37** | |
+| Qwen3.5 2B BF16 | 4.7 | **75–94** | |
+| ACE Music Flash INT8 ConvRot, score / music tokens | 1.6 / 1.4 | **126–150 / 160–168** | 12 GiB |
+| Gemma 4 E2B INT8 ConvRot (LTX 2.5) | 2.0 | **59–61** | 8 GiB (was 33) |
+| Gemma 4 12B INT8 ConvRot | 0.5 | **25** | 18 GiB (was 38) |
+| Gemma 3 12B FP8 / FP4 mixed | 1.9 / 0.3 | **21 / 15** | |
+| Qwen3.8-27B 4-bit (FastPan2 rewriter) | 0.2 | **14–16** | 91 GiB, or 38 without a copy |
+
+M5 Ultra, 100–200 generated tokens including prefill. Qwen3.5's multi-token
+prediction is faster with a converted copy; the pack makes one only if it fits in
+free memory and is 6–8% slower without it. Not measured on a smaller Mac. With
+MTP `auto` ComfyUI schedules drafts by wall-clock time, so the text for a seed is
+not reproducible there (pinned MTP modes and `off` are).
+[Measurements, memory and switches](benchmarks/m5-ultra-text-generation.md).
+
 ### Qwen3-VL 4B prompt generation in PyTorch
 
+*(Measured on v0.41.2; superseded by the table above, 79 tok/s on v0.48.2.)*
 On ComfyUI **v0.41.2**, native PyTorch decoding reaches approximately **70 tok/s**
 with the existing Qwen3-VL 4B INT8 ConvRot checkpoint. Latest exact improvements,
 compared with our preceding cache/RoPE pass using the same PyTorch SDPA backend:
@@ -542,7 +600,7 @@ v0.44.2 instead, by the PyTorch 2.15 run with their build gates closed.
 
 | Bytes identical to ComfyUI's own path | Changes output bytes (kill switch) |
 |---|---|
-| Z-Image `lumina_attn_fast`, Flux.2 `flux_attn_fast`, Ideogram 4 `ideogram_fast`, Krea2 `krea2_attn_fast` (with its FFN pair and glue), LTX `ltx_fast`, Wan `wan_fast`, Fibo 2.0 `fibo2_fast`, RelayVSR `relayvsr_fast` (×2 and ×4, latent and frames), Pixal3D / Trellis 2 image-to-3D `trellis2_mps` + `bincount_mps` (through both VAE decodes; the remesh after them is non-deterministic in stock) and the bake kernels `mesh_bake_mps` (per function, against ComfyUI's own), SDXL GEGLU, Qwen-Image 2.1 T2I, LTX 2.5 RoPE fusion, flux-family `apply_rope`, VAE slice attention, H3 DiT norm/RoPE/glue (with `ASFP8_INT8_OPROJ_FUSE=0`); Flux.3†, MOSS†, SeedVR2 sampling†, YuE2 RoPE†, MPP query-cache attention† | The 3D-convolution decomposition `conv3d_mps` and `wan_vae_fast` in the Wan/LTX VAEs (accumulation order); H3 INT8 o-projection FWHT and W8A8 SwiGLU |
+| Z-Image `lumina_attn_fast`, Flux.2 `flux_attn_fast`, Ideogram 4 `ideogram_fast`, Krea2 `krea2_attn_fast` (with its FFN pair and glue), LTX `ltx_fast`, Wan `wan_fast`, Fibo 2.0 `fibo2_fast`, RelayVSR `relayvsr_fast` (×2 and ×4, latent and frames), Pixal3D / Trellis 2 image-to-3D `trellis2_mps` + `bincount_mps` (through both VAE decodes; the remesh after them is non-deterministic in stock) and the bake kernels `mesh_bake_mps` (per function, against ComfyUI's own), Direct3D-V3 1.0 and 1.1 `direct3d_fast`, ACE Music Flash's language model and audio decoder `ace_music_fast`, Qwen3.5 prompt processing `qwen35_delta_rule`, SDXL GEGLU, Qwen-Image 2.1 T2I, LTX 2.5 RoPE fusion, flux-family `apply_rope`, VAE slice attention, H3 DiT norm/RoPE/glue (with `ASFP8_INT8_OPROJ_FUSE=0`); Flux.3†, MOSS†, SeedVR2 sampling†, YuE2 RoPE†, MPP query-cache attention† | The 3D-convolution decomposition `conv3d_mps` and `wan_vae_fast` in the Wan/LTX VAEs (accumulation order); H3 INT8 o-projection FWHT and W8A8 SwiGLU |
 
 The modules in the right column are accumulation-order or quantization changes.
 Over a full workflow they give a different but comparable output: 40 dB PSNR

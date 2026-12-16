@@ -1,5 +1,211 @@
 # Release notes
 
+## December 16, 2026 — ComfyUI v0.49.1, ACE Music Flash
+
+**ACE Music v1 Flash writes a one-minute song in 20 s; with the previous pack it took
+about 186 s** (INT8 checkpoint, plan, score, music and decode, every node's output
+identical to ComfyUI's own operations on the GPU).
+
+- **ComfyUI v0.49.1 and Kitchen 0.2.44 are supported.** The 34-case regression
+  changes no hashed tensor against v0.48.2, and 13 stock-reference cases equal
+  ComfyUI on this core ([report](benchmarks/m5-ultra-comfy0491-dec16.md)). The core's
+  new Seamless Tiling node works through the pack's attention routes.
+- **New `ace_music_fast`.** "Generate Music" ran outside the pack's text-generation
+  scope and converted the language model again for every token. It is covered now,
+  and each token runs as 276 fused kernel calls read from the INT8 weights:
+  music tokens 9 → 166 tok/s, score 74 → 126–139 tok/s. The audio decoder's
+  activation is one pass (2.3 → 1.5 s per minute of audio).
+- **New `qwen35_delta_rule`.** Prompt processing of every Qwen3.5 encoder and the ACE
+  music model run the chunked gated-delta rule in two Metal loops, 3× faster per
+  layer, same bytes. ACE sampling 4.1 → 2.2 s; Qwen3.5-9B prompt enhancers gain
+  1–10%.
+- **Fixed: Qwen3.5 tokens could depend on timing on a Mac.** ComfyUI overwrites a
+  control vector that the GPU may not have read yet. It showed with ACE Music Flash,
+  whose songs differed between runs of one seed.
+- **Direct3D-V3-1.1**, same bytes: 144 → 122 s. Its BF16 weights had missed the fast
+  attention and RoPE kernels. Moving rows in and out of the attention windows is a
+  plain copy kernel now, which also takes v1.0 from 105 to 100 s.
+- **SenseNova-Realita** (MiniMax H3 layout, 4 steps) takes the H3 route: 37 s for a
+  5-second 864 × 480 clip. ComfyUI runs it as a whole clip; it has no node for the
+  model's chunked streaming.
+- Against ComfyUI without the pack, models loading included: a 10-second ACE song
+  takes 24 s instead of 27 minutes, Direct3D-V3-1.1 125 instead of 324 s, and Realita
+  46 instead of 107 s ([table](benchmarks/m5-ultra-comfy0491-dec16.md#unpatched-comfyui-on-this-core)).
+- 2,118 tests pass. Measured on an M5 Ultra only; self-tests decide per machine
+  which of the new kernels run.
+
+## December 16, 2026 — text generation from the quantized weights
+
+**Ideogram 4.6 with its magic prompt takes 50 s; it took 77 s** (2 MP, same seed,
+every node's output identical). Prompt enhancers generate 1.2–1.9× faster on most
+encoders and need half the memory or less.
+
+- **New `textgen_direct` and `textgen_block`.** One-token steps multiply by the
+  INT8 ConvRot or 4-bit weights themselves, in place of a BF16 copy of the whole
+  encoder, and Qwen3, Qwen3-VL and Qwen3.5 layers run as fused kernels. Same
+  bytes: the weight decode, PyTorch's matrix-vector kernel, the matrix unit's
+  addition order, softmax and RMS norm are all reproduced
+  ([how](docs/kernel-reference.md#one-token-decode-from-the-quantized-weights-textgen_direct-textgen_block)).
+  Qwen3-VL 8B 31 → 53–55 tok/s and 31 → 17 GiB peak, Qwen3-VL 4B 43 → 79 tok/s
+  and 18 → 7 GiB, Qwen3 4B 45 → 79 tok/s, Gemma 4 E2B 47 → 60 tok/s and 33 →
+  8 GiB, Gemma 4 12B 38 → 18 GiB.
+  Token ids are identical for all 13 encoder configurations tested.
+- **Speculative decoding without the copy.** Qwen3.5's default multiplies several
+  rows per step. A converted copy is faster there and is still used when it fits
+  in free memory; otherwise the weights are read directly, 6–8% slower, and no
+  other model is unloaded for it. FastPan2's 27B rewriter peaks at 38 GiB instead
+  of 91 that way, and the whole workflow at 86 instead of 142 GiB in the same
+  time (138 against 136 s).
+- **Ideogram 4 / 4.6 attention, same bytes, 13% per sample.** Two SIMD groups
+  share one softmax and split the output channels: 24.6 → 17.6 ms per call at
+  2 MP. Ideogram 4.6's sampler 21.6–22.0 → 18.9–19.1 s, the Ideogram 4 case
+  17.3 → 15.6 s.
+- **NVFP4 encoders decode on the GPU, same bytes.** The weights were decoded on
+  the CPU for every prompt: Gemma 3 12B FP4 4.6 → 1.45 s per encode with eight
+  generated tokens.
+- **Krea 2 edit mode and batches** get the exact block fusions that covered single
+  text-to-image only: edit 14.1 → 12.6 s, batch of two 12.8 → 12.0 s, same images.
+- **GELU inside the INT8 kernel** for FastPan2, LTX and Wan feed-forwards, from a
+  table PyTorch fills: same bytes, FastPan2 2.7% per step.
+- **Tried and not kept:** PyTorch's own conv3d for narrow convolutions. It is
+  10–50% faster in isolation, but the Wan and LTX decodes did not get faster, and
+  it changes output bytes.
+- The 34-case regression passes with no hashed tensor changed
+  ([table](benchmarks/m5-ultra-comfy0482-dec14.md#december-16-recheck)). New tests
+  in `test_textgen_direct.py` and five other files.
+- Nothing here was measured on a Mac with less memory or an older GPU. Self-tests
+  on rounding error decide per machine which of the text-generation kernels run.
+
+## December 15, 2026 — FastPan2 sparse attention, Wan VAE norm
+
+FastPan2's full workflow (1248 × 800, 121 frames, 8 steps, prompt rewriter)
+takes **132 s**; it took 194 s on December 14. A sampling step went from 15.5
+to 8.55 s and the Wan 2.2 decode from 34.6 to 26.2 s.
+
+- **VSA2 sparse attention on Metal (new `pan2_vsa2`).** FastPan2 is trained
+  with VSA2, and its template routes the model through ComfyUI's
+  `Model Sparse Attention` node. ComfyUI has kernels for it on CUDA only, so on
+  a Mac the node left every block on dense attention. The pack now runs the
+  operator: a call takes 43–45 ms against 143 ms. On captured FastPan2 inputs
+  it selects the same tile pairs as ComfyUI's full-precision definition and
+  91–92% of its output values are byte-equal, the rest one BF16 step away.
+  **This changes the output of that workflow on a Mac** from the dense
+  fallback to the attention the model was trained with; `ASFP8_PAN2_VSA2=0`
+  restores the fallback. Graphs without the node are unaffected.
+- **Feed-forward second layer, same bytes, 15% per FastPan2 step.**
+  `linear_input_act(layer, x, "gelu_tanh")` went through ComfyUI's quantized
+  branch, which casts the weight on every call and then reaches the pack's INT8
+  kernel anyway. It now calls the layer directly (`ASFP8_INT8_DIRECT_LIA`).
+  The same call is in LTX's and Wan's feed-forward.
+- **New `pan2_fast`:** FastPan2's q/k RMSNorm + RoPE in one exact Metal pass
+  (6% per step, same bytes).
+- **Wan VAE channel norm, same bytes.** The `chan_rms` kernel was slower than
+  PyTorch's own op on stages with many channels and few spatial values (20 ms
+  against 1.2 ms on the Wan 2.2 decoder's 1024-channel stage). A variant with
+  one spatial value per GPU thread is byte-identical and 1.3–29× faster per
+  call at every Wan 2.1 and 2.2 decoder shape (`ASFP8_WAN_VAE_RMS_FINE`).
+- **Ideogram 4 / 4.6 attention, same bytes, 3.6% per sample.** The exact
+  256-wide attention kernel already had a variant that writes its output in two
+  passes of 128 channels; it was enabled for 4,096–4,608 tokens only. On
+  torch 2.15 it is 5–16% faster per call from 2,048 to 12,000 tokens, so it now
+  covers every length. Ideogram 4.6 at 2 MP, same session: sampler 22.55 →
+  21.77 s.
+- **Other models, same bytes:** eight regression cases that share these paths
+  were rerun and equal their December 14 runs on every hashed tensor. LTX 2.5
+  got faster from the feed-forward change (two-stage 45.9 → 43.4 s, the
+  convolution-heavy case 33.4 → 29.5 s) and Wan 2.2 Turbo 30.7 → 30.0 s; Qwen
+  2.1, Krea 2 and Ideogram 4 are unchanged (within 0.6%). The full suite was
+  then rerun with the final pack: all 34 cases pass, no hashed tensor changed,
+  warm times within about 2%
+  ([table](benchmarks/m5-ultra-comfy0482-dec14.md#december-15-recheck)).
+- The feed-forward finding came out of a read-through of
+  [ComfyUI-AppleSilicon-int8-Fast](https://github.com/Illuminus7/ComfyUI-AppleSilicon-int8-Fast),
+  a sibling of this pack; see [credits](docs/credits.md).
+- New tests: `test_pan2_vsa2.py`, `test_pan2_fast.py`,
+  `test_wan_vae_rms_fine.py`. [Report](benchmarks/m5-ultra-new-models-dec14.md#fastpan2).
+
+## December 15, 2026 — Direct3D-V3
+
+A Direct3D-V3 refine (512 → 1024 → 1536) takes **105–106 s**; the first pass on
+December 14 took 202–204 s and unpatched ComfyUI takes 396–405 s. Every node
+now equals ComfyUI's own path run with PyTorch attention.
+
+- **Staging 65 → 3 s:** the SDF of each stage's voxelization is a closest-point
+  search over the mesh. `mesh_bake_mps` already had an exact Metal traversal
+  for it, but the Direct3D-V3 nodes hold their own reference to the function.
+  That reference is now replaced too.
+- **New `direct3d_fast`:** inside the sampler the pack's W8A8 INT8 kernel
+  stands down (ComfyUI's W8A16 path is faster for this model, 76 against 93 s
+  for the 1536 stage, and gives stock's bytes); window attention from 4,096
+  tokens and cross-attention take a 96-wide FP16 instance of the exact
+  query-cached PyTorch kernel (7–15% and 1.09–1.5× per call); RoPE is one Metal
+  pass with the eager chain's arithmetic.
+- **DINOv3 encode:** from 4,096 tokens the attention router sent this fp32
+  encoder down routes that changed its output. Inside Direct3D-V3's
+  conditioning it takes ComfyUI's PyTorch attention at every length.
+- Switches: `ASFP8_DIRECT3D_FAST`, `_INT8`, `_ATTN`, `_ROPE`, `_DINO`
+  ([settings](docs/settings.md)). New `tests/test_direct3d_fast.py`.
+- **Checked, unchanged:** Ideogram 4.6 edit equals the same graph with the
+  Ideogram route off. FastPan2's sampler equals ComfyUI's own path once the
+  pack's INT8 kernel is off; with it on (the default, as for the other INT8
+  DiTs) a step takes 15 s where ComfyUI's own path takes 20 s.
+  [Report](benchmarks/m5-ultra-new-models-dec14.md).
+
+## December 14, 2026 — ComfyUI v0.48.2 support
+
+- **Regression:** 35 cases on v0.48.2 (`d17e3b67`, 78 commits after v0.47.1,
+  Kitchen 0.2.43). Every case repeats its bytes and the 13 stock-reference
+  cases equal stock ComfyUI on this core. Ideogram 4 and BiRefNet change bytes
+  against v0.47.1 from upstream changes. Timings are flat: 32 of 35 cases
+  within 1.7% of v0.47.1 or faster, and YuE2 and H3 are equal to v0.47.1 when
+  both cores run in one session. Unpatched ComfyUI was timed on the same core
+  (H3 is 6% slower unpatched than on v0.47.1; the pack is not affected).
+  RelayVSR reproduces its bytes. [Report](benchmarks/m5-ultra-comfy0482-dec14.md).
+- **Guards reopened after review:** Kitchen 0.2.43 for Flux.3 and MOSS, the new
+  `llama.py` for YuE2's RoPE, the new SeedVR2 VAE source.
+- **Kitchen 0.2.43 has 16 gated-delta slots:** the Qwen3.5 decode patch
+  installed for 8 only and would have stood down, leaving Kitchen's stand-in
+  to replay 16 slots per layer. Kernels and the PyTorch path now take the slot
+  count; byte-identical to the 16-slot stand-in.
+- **Sparse-attention nodes on Mac:** ComfyUI's `BlockSparseAttention` cannot
+  run its CUDA kernels on MPS, declines every call and falls back to ComfyUI's
+  startup default (sub-quadratic attention). The router now hands such an
+  override its own dense attention. FastPan2: 26.8 → 14.7 s per step, with the
+  latent equal to the graph without the node. `ASFP8_OVERRIDE_DENSE=0`
+  restores the stock fallback.
+- **YuE2 ABC stage:** the general text-generation cache from December 4 wrapped
+  YuE2's own cache, which then had no hits (about 7% slower, 3.4 GiB more).
+  It now defers to it.
+- **New models:** Ideogram 4.6 runs on the existing Ideogram route (1.5–1.9×
+  against unpatched, bytes equal with the route off); FastPan2's full workflow
+  takes 194 s (unpatched ComfyUI spends 46 minutes in the prompt rewriter
+  alone, on the CPU); Direct3D-V3 2.0× with 2.5× less memory (3.8× after the
+  December 15 work above); BiRefNet v2 on the GPU, 11–20×.
+  [Report](benchmarks/m5-ultra-new-models-dec14.md).
+
+## December 14, 2026 — Qwen3.5 decode kernels
+
+- **Qwen3.5 prompt enhancers (MOSS, H3 Image, Flux.3):** the gated-delta decode
+  step is now two Metal kernels per layer in place of about 70 PyTorch
+  operations. **Qwen3.5-9B 30–31 → 38–39 tok/s with the default MTP `auto`
+  (unpatched ComfyUI: 0.5–1.0), 22.5 → 27–30 with MTP off, Flux.3 21 → 25–26,
+  Qwen3.5 2B 56–64 → 75–94**, on M5 Ultra. With MTP off the GPU now spends about
+  22 ms per token where reading the BF16 weights takes about 20 ms.
+- **Bit-for-bit:** the kernels reproduce what MPS computes, including the
+  accumulation order of its 128-term matrix product (64 fused-multiply lanes,
+  adjacent tree) and of the RMS mean, `precise` exp/log/sqrt, PyTorch's own
+  log1p for softplus, and activations through lookup tables PyTorch fills.
+  State, buffers and output match Kitchen's stand-in in 1,440 randomized steps;
+  token ids match with MTP off and with every pinned MTP mode, and the full
+  MOSS workflow gives the same image. On first use per layer shape the pack
+  runs 20 random steps through both paths and keeps the kernels only on a full
+  match. `ASFP8_QWEN35_DECODE_KERNEL=0` keeps the PyTorch path.
+- **MTP `auto` and reproducibility:** ComfyUI chooses the draft shape from
+  wall-clock step times, so with `auto` the text for a seed depends on how
+  fast the machine ran, with or without the pack. A faster step can therefore
+  change it. Pin the MTP mode or turn it off when a prompt must repeat.
+  [Measurements](benchmarks/m5-ultra-text-generation.md).
+
 ## December 4, 2026 — MiniMax-H3-Image
 
 - **MiniMax-H3-Image (new in v0.47.1):** every H3 route engages on the image
@@ -40,6 +246,37 @@
   to nearly half and its exact kernel has less headroom than the INT8 linear
   layers. Unpatched ComfyUI cannot decode Krea 2 at 4 MP (Metal tensor-size
   error); the pack decodes it in 0.6 s.
+- **Prompt enhancers (text generation) on every encoder:** a quantized or
+  scaled text encoder was converted to floating weights again for every
+  generated token. The Flux.3 prompt cache avoided that only for Qwen3.5-9B
+  with MTP off, and the Qwen3-VL 4B decode cache only for that model, so MOSS
+  and H3 Image (MTP `auto`), LTX 2.5 (Gemma 4) and other encoders generated at
+  2–3 tok/s. One generation-scoped cache at ComfyUI's weight cast now covers
+  every encoder and MTP mode: **Qwen3.5-9B 2.0–2.7 → 21–22 tok/s, Gemma 4 E2B
+  3.4 → 41–47, Gemma 4 12B 1.5 → 19–20, Qwen3-VL 8B 2.0 → 26–28, Qwen3-VL 4B
+  FP8 21.7 → 39.7, Gemma 3 12B FP4 0.3 → 11.6** on M5 Ultra (unpatched ComfyUI:
+  0.3–2.4 tok/s). Token ids are identical with the cache on and off; the full
+  MOSS workflow with the enhancer on gives the same image in 21.0 s against
+  97.4 s. The cache takes about two bytes per converted parameter (17 GiB for
+  Qwen3.5-9B) for the length of the call; ComfyUI is asked to unload an idle
+  model when the room is needed, and a Mac short on memory returns idle Metal
+  buffers to macOS during and after generation. `ASFP8_TEXTGEN_CACHE`,
+  `ASFP8_TEXTGEN_CACHE_GIB`, `ASFP8_TEXTGEN_TRIM`.
+  [Measurements](benchmarks/m5-ultra-text-generation.md).
+- **Qwen3.5 decode step (MOSS, H3 Image, Flux.3 enhancers):** off CUDA,
+  Kitchen's PyTorch stand-in for the gated-delta decode kernels replays all
+  eight token slots per layer on every step and masks the dead ones: about
+  7,000 device operations per generated token on MPS. The pack reads the live
+  slots from ComfyUI's host copy of the control vector and runs the same
+  operations on those only (about 2,400). **Qwen3.5-9B 22 → 28–31 tok/s with
+  the default MTP `auto`, 14.2 → 22.5 with MTP off (Flux.3: 13.6 → 21), and
+  Qwen3.5 2B 37 → 56–64**, with identical tokens; state and layer output are
+  byte-identical to the stand-in in randomized chain and tree steps.
+  `ASFP8_QWEN35_DECODE=0` restores the stand-in.
+- **Smaller Macs:** the Flux.3 prompt cache was limited to 12% and the
+  Qwen3-VL 4B decode cache to 10% of Metal's working set, which left most of
+  the encoder uncached on a 48 GB Mac. Both are now sized by the memory that
+  is free when generation starts.
 
 ## December 2, 2026 — ComfyUI v0.47.1 support
 

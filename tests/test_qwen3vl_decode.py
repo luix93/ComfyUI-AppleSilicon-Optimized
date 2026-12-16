@@ -82,9 +82,18 @@ def test_release_on_cancellation(monkeypatch):
 
 
 def test_budget_caps_invalid_and_small_machines(monkeypatch):
-    monkeypatch.setattr(torch.mps,'recommended_max_memory',lambda:16*2**30)
+    import psutil
+    from types import SimpleNamespace
+    G=2**30
+    def machine(total,available,live):
+        monkeypatch.setattr(psutil,'virtual_memory',lambda:SimpleNamespace(total=total*G,available=available*G))
+        monkeypatch.setattr(torch.mps,'recommended_max_memory',lambda:int(total*G*.87))
+        monkeypatch.setattr(torch.mps,'current_allocated_memory',lambda:live*G)
     monkeypatch.setenv('ASFP8_QWEN3VL_CACHE_GIB','8')
-    assert patch._budget()==int(1.6*2**30)
+    machine(256,200,5);assert patch._budget()==8*G          # the configured ceiling
+    machine(48,30,5);assert patch._budget()==8*G            # a 48 GB Mac holds the whole encoder
+    machine(24,11,5);assert patch._budget()==5*G            # what is free after the OS reserve
+    machine(16,5,5);assert patch._budget()==0
     for value in ('0','-1','nan','inf','bad'):
         monkeypatch.setenv('ASFP8_QWEN3VL_CACHE_GIB',value)
         assert patch._budget()==0

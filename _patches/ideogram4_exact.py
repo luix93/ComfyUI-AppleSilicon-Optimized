@@ -5,8 +5,8 @@ The preparation fusion is portable Metal; the D=256 MPP attention kernel needs M
 Keep projection hooks, weight casting, the selected attention interface and
 all BF16 rounding. The D=256 attention kernel retains PyTorch's math and
 writes the following projection's layout directly and removes forced Q/K
-loop unrolling. Query caching is slower at this width and stays disabled. At validated 1MP
-sequence lengths, independent 128-channel output tiles reduce live output state.
+loop unrolling. Query caching is slower at this width and stays disabled. Pairs of
+simdgroups split the output channels and share one softmax (`_shared_source`).
 """
 from contextvars import ContextVar
 from pathlib import Path
@@ -131,6 +131,79 @@ def _attention_source(output_tile=256):
     return pre + body
 
 
+def _shared_source():
+    """The 128-channel output tile with one softmax per pair of simdgroups.
+
+    Two passes of 128 output channels each repeat Q x K and the softmax, 7 of 12 ms per pass at 2 MP. Here a leader
+    simdgroup computes them once, adds its own 128 channels and hands the softmax tile and the rescale factors to a
+    follower through threadgroup memory; the follower adds the other 128 channels one key block later. Every product,
+    sum and rounding is the original's, in the original's order."""
+    s = _attention_source(128)
+    start = s.index('prefill_attention_mpp(')
+    head, body = s[:start], s[start:]
+    def once(old, new):
+        nonlocal body
+        if body.count(old) != 1:
+            raise RuntimeError('Unrecognized PyTorch attention source: ' + old[:60])
+        body = body.replace(old, new)
+
+    limit = '[[kernel, max_total_threads_per_threadgroup(WM* WN * 32)]]'
+    k = head.rindex(limit)
+    head = head[:k] + limit.replace('32', '64') + head[k + len(limit):]
+    once('const int head_idx = tid.y / 2;\n  const int output_offset = (tid.y % 2) * 128;',
+         'const int head_idx = tid.y;\n  const bool follower = simd_group_id >= uint(WM * WN);\n  const uint pair = simd_group_id % uint(WM * WN);\n'
+         '  const int output_offset = follower ? 128 : 0;\n  const ushort lane = __metal_get_thread_index_in_simdgroup(ushort());')
+    once('const short tm = kU * TQ * simd_group_id;', 'const short tm = kU * TQ * pair;')
+    pv = body[body.index('    // O += P @ V.'):body.index('    K += BK * k_seq_stride;')]
+    once('  for (int kb = 0; kb < kb_lim; kb++) {\n', '''  using ptile_t = MPPTile<AccumType, TQ, TK, QFrag_t>;
+  constexpr short kP = sizeof(ptile_t::val_frags) / sizeof(AccumType);
+  threadgroup AccumType share_p[2][WM * WN][32][kP];
+  threadgroup AccumType share_f[2][WM * WN][32][kRowsPT];
+  // One barrier, reached by every thread in every round: in round kb the leader works on key block kb and writes
+  // slot kb & 1 while the follower consumes block kb - 1 from the other slot.
+  for (int round = 0; round <= kb_lim; round++) {
+  if (follower && round > 0) {
+      const int kb = round - 1;
+      const bool is_last_k = (kb == NK_aligned);
+      ptile_t Stile;
+      metal::vec<AccumType, kRowsPT> factor;
+      MPP_PRAGMA_UNROLL
+      for (short i = 0; i < kP; i++) Stile.elems()[i] = share_p[kb & 1][pair][lane][i];
+      MPP_PRAGMA_UNROLL
+      for (short i = 0; i < kRowsPT; i++) factor[i] = share_f[kb & 1][pair][lane][i];
+      Otile.template row_bin_op<MulOp>(factor);
+      simdgroup_barrier(mem_flags::mem_none);
+''' + pv + '''      V += BK * v_seq_stride;
+  } else if (!follower && round < kb_lim) {
+    const int kb = round;
+''')
+    once('    Otile.template row_bin_op<MulOp>(factor);\n\n    simdgroup_barrier(mem_flags::mem_none);\n', '''    MPP_PRAGMA_UNROLL
+    for (short i = 0; i < kP; i++) share_p[kb & 1][pair][lane][i] = Stile.elems()[i];
+    MPP_PRAGMA_UNROLL
+    for (short i = 0; i < kRowsPT; i++) share_f[kb & 1][pair][lane][i] = factor[i];
+    Otile.template row_bin_op<MulOp>(factor);
+
+    simdgroup_barrier(mem_flags::mem_none);
+''')
+    once('    K += BK * k_seq_stride;\n    V += BK * v_seq_stride;\n', '    K += BK * k_seq_stride;\n    V += BK * v_seq_stride;\n  }\n  threadgroup_barrier(mem_flags::mem_threadgroup);\n')
+    once('''    rcp[i] = 1.0f / sum_score[i];
+  }
+''', '''    rcp[i] = 1.0f / sum_score[i];
+  }
+  // the follower never saw the scores: hand it the final scale
+  if (!follower) {
+    MPP_PRAGMA_UNROLL
+    for (short i = 0; i < kRowsPT; i++) share_f[kb_lim & 1][pair][lane][i] = rcp[i];
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (follower) {
+    MPP_PRAGMA_UNROLL
+    for (short i = 0; i < kRowsPT; i++) rcp[i] = share_f[kb_lim & 1][pair][lane][i];
+  }
+''')
+    return head + body
+
+
 def maybe_attention(q, k, v, *, output_bshd=False, **kwargs):
     global _attention_dead, _attention_calls
     if (not _scope.get() or _attention_dead or not _runtime() or torch.is_grad_enabled()
@@ -148,18 +221,22 @@ def maybe_attention(q, k, v, *, output_bshd=False, **kwargs):
         return None
     try:
         seq = q.shape[2]
-        output_tile = (128 if 4096 <= seq <= 4608
-                       and os.environ.get('ASFP8_IDEOGRAM_ATTN_TILE', '1') == '1' else 256)
-        if output_tile not in _attention_libraries:
-            _attention_libraries[output_tile] = torch.mps.compile_shader(_attention_source(output_tile))
-        library = _attention_libraries[output_tile]
+        # 256 output channels do not fit the registers: PyTorch's kernel spills them. Two simdgroups own 128 each and
+        # share one softmax (28% less time than two separate passes, 2,048 to 16,000 tokens). Same dot products,
+        # softmax and reduction order in all three forms: same bytes.
+        form = os.environ.get('ASFP8_IDEOGRAM_ATTN_TILE', 'shared')
+        form = {'0': 256, '1': 128}.get(form, 'shared')
+        if form not in _attention_libraries:
+            _attention_libraries[form] = torch.mps.compile_shader(
+                _shared_source() if form == 'shared' else _attention_source(form))
+        library = _attention_libraries[form]
         params = torch_mpp_qcache._parameters(tuple(q.shape), tuple(k.shape),
                     q.stride(), k.stride(), v.stride(), 256**-.5, True)
-        seq = q.shape[2]
+        group = 256 if form == 'shared' else 128
         out = torch.empty((1, seq, 18, 256), device=q.device, dtype=q.dtype).transpose(1, 2)
         library.custom_attn(q, k, v, out, params, params, params,
-                                      threads=(((seq + 63) // 64) * 128, 18 * (256 // output_tile), 1),
-                                      group_size=(128, 1, 1))
+                            threads=(((seq + 63) // 64) * group, 18 * (2 if form == 128 else 1), 1),
+                            group_size=(group, 1, 1))
     except Exception as exc:
         _attention_dead = True
         print(f'[AppleSilicon-Optimized/ideogram4_exact] keeping standard SDPA ({exc!r}).')
