@@ -67,10 +67,16 @@ def _sources_supported():
     try:
         from comfy.text_encoders import llama
         from comfy_kitchen.backends.eager import rope
-        return (hashlib.sha256(Path(llama.__file__).read_bytes()).hexdigest() in _LLAMA_SHAS
-                and hashlib.sha256(Path(rope.__file__).read_bytes()).hexdigest() == _EAGER_SHA)
+        llama_ok = hashlib.sha256(Path(llama.__file__).read_bytes()).hexdigest() in _LLAMA_SHAS
+        rope_ok = hashlib.sha256(Path(rope.__file__).read_bytes()).hexdigest() == _EAGER_SHA
     except (ImportError, OSError, TypeError):
         return False
+    if not (llama_ok and rope_ok):
+        from . import route_status
+        route_status.stand_down(
+            'YuE2 RoPE fusion',
+            ('comfy/text_encoders/llama.py' if not llama_ok else "Comfy Kitchen's eager RoPE") + ' differs from the versions this release was checked on')
+    return llama_ok and rope_ok
 
 
 @functools.lru_cache(maxsize=1)

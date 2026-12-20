@@ -153,4 +153,11 @@ def install():
         camera.CameraDec.forward = forward
         installed.append('DA3 FP32 camera-head compatibility')
     _installed = True
+    from . import route_status
+    for label, name, source in (
+            ('SDPose feature-only execution', 'SDPose fast preprocessing', 'comfy_extras/nodes_sdpose.py or the UNet module'),
+            ('bounded DA3 mono batches', 'Depth Anything 3 batching', 'comfy_extras/nodes_depth_anything_3.py'),
+            ('DA3 FP32 camera-head compatibility', 'Depth Anything 3 camera-head fix', 'comfy/ldm/depth_anything_3/camera.py')):
+        if label not in installed:
+            route_status.stand_down(name, f'{source} differs from the versions this release was checked on')
     logging.info('%s enabled: %s; unmatched host sources retain stock paths.', _TAG, ', '.join(installed) or 'none')

@@ -484,6 +484,7 @@ class _RunStats:
     dense_calls: int = 0
     quantized_dense_calls: int = 0  # protected layers in the optional hybrid
     reference_approximation_calls: int = 0
+    patch_block_calls: int = 0  # blocks a model patch runs beside the 50 (ControlNet)
     routed_calls: int = 0      # calls the router scored (includes dense_reference)
     evaluations: int = 0
     sparse_evaluations: int = 0
@@ -600,6 +601,7 @@ class H3SparseHolder:
         self.end_sigma: float | None = None
         # per-evaluation
         self.block_index = 0
+        self.core_block: int | None = None
         self.prefix_rows: int | None = None
         self.target_rows: int | None = None
         self.audio_rows: int | None = None
@@ -659,6 +661,7 @@ class H3SparseHolder:
         latents avoids reaching into the model's private layout.
         """
         self.block_index = 0
+        self.core_block = None
         self.sigma = sigma
         self.target_rows = None
         self.audio_rows = None
@@ -774,6 +777,31 @@ def _eligible(holder: H3SparseHolder, q, k, v, kwargs) -> str | None:
     return None
 
 
+def _claim_block(holder: H3SparseHolder, transformer_options: dict) -> int | None:
+    """Return the DiT block this main-sequence call belongs to.
+
+    ComfyUI writes `transformer_options["block_index"]` before each of the 50
+    blocks, so the index is read from there instead of counted. A model patch
+    can run DiT blocks of its own inside a base block with the same options
+    (the H3 Fun ControlNet does, once per injection layer). Those calls have
+    the main sequence length too; counting them moved every later block onto
+    another block's dense/sparse decision. The second and later calls under
+    one index return None: they are not one of the model's 50 blocks.
+
+    A caller that sets no index falls back to counting calls.
+    """
+    core = transformer_options.get("block_index")
+    if isinstance(core, int) and not isinstance(core, bool) and core >= 0:
+        if holder.core_block == core:
+            return None
+        holder.core_block = core
+        holder.block_index = core + 1
+        return core
+    block_index = holder.block_index
+    holder.block_index += 1
+    return block_index
+
+
 def sparse_attention_override(comfy_fn, q, k, v, heads, **kwargs):
     """`optimized_attention_override` entry point for one H3 attention call."""
     transformer_options = kwargs.get("transformer_options")
@@ -791,10 +819,17 @@ def sparse_attention_override(comfy_fn, q, k, v, heads, **kwargs):
         holder.stats.dense_calls += 1
         return _dense(comfy_fn, q, k, v, heads, kwargs)
 
-    # Anything that got this far is one of H3's 50 DiT block attentions, so the
-    # counter advances even when this particular call ends up dense.
-    block_index = holder.block_index
-    holder.block_index += 1
+    # Anything that got this far has the main sequence length. It is one of
+    # H3's 50 DiT block attentions, whose index advances even when this call
+    # ends up dense, or a block that a model patch runs beside them.
+    block_index = _claim_block(holder, transformer_options)
+    if block_index is None:
+        # The patch's own block was never part of the tuned sparse schedule:
+        # keep its attention exact and leave the block index where it is.
+        holder.note("model_patch_block")
+        holder.stats.dense_calls += 1
+        holder.stats.patch_block_calls += 1
+        return _dense(comfy_fn, q, k, v, heads, kwargs)
     if reason is None:
         if block_index < holder.dense_leading_blocks:
             reason = "leading_block"
@@ -1213,6 +1248,8 @@ def h3_sparse_sample_wrapper(executor, *args, **kwargs):
             stats = active.stats
             ref_note = (f"; reference/guide approximation {stats.reference_approximation_calls}/{stats.calls} calls, text/audio rows protected"
                         if active.approximate_references else "")
+            if stats.patch_block_calls:
+                ref_note += f"; {stats.patch_block_calls} model-patch block calls (ControlNet) kept exact"
             if stats.calls and not active.verbose:
                 if active.backend in DENSE_QUANT_BACKENDS:
                     label = {"dense_floatpv": "dense INT8 QK / BF16 PV", "dense_int8_v2": "dense INT8 v2", "dense_int8_v3": "dense INT8 v3"}.get(active.backend, "dense INT8")

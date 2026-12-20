@@ -373,6 +373,9 @@ def install():
     import comfy.ldm.seedvr.vae as vae
     modern = _current_contract_supported(model, vae)
     _current_vae_fusions = modern
+    if not modern and not hasattr(model, 'repeat_concat'):
+        from . import route_status
+        route_status.stand_down('SeedVR2 fused glue', 'comfy/ldm/seedvr/vae.py or the PyTorch build differs from the versions this release was checked on')
     if hasattr(model, 'repeat_concat') or modern:
         _original_rope = model.NaRotaryEmbedding3d.forward
         _original_block = model.NaMMSRTransformerBlock.forward

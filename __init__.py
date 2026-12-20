@@ -125,6 +125,22 @@ if __spec__ is not None and __spec__.parent:
             print(f"[AppleSilicon-Optimized] patch {_patch.__name__} failed: {_e}")
             traceback.print_exc()
 
+    # Routes that left ComfyUI's code alone because its source (or Comfy
+    # Kitchen's, or the PyTorch build) is not one they were checked on. They
+    # used to stand down without a word; the model then ran at stock speed.
+    try:
+        from ._patches import route_status as _route_status
+        from ._patches import torch_mpp_qcache as _qc
+        import torch as _rs_torch
+        if _rs_torch.backends.mps.is_available() and not _qc.current_torch():
+            _route_status.stand_down(
+                "Exact attention kernels and the model routes built on them",
+                f"PyTorch {_rs_torch.__version__} is not a checked build "
+                "(2.14.1 and 2.15.0 release wheels are)")
+        _route_status.report()
+    except Exception as _e:
+        print(f"[AppleSilicon-Optimized] route status unavailable: {_e}")
+
     # Loud prerequisite check: a fresh Desktop-provisioned venv ships without
     # ninja and with torch's C++ headers stripped — every JIT Metal kernel
     # then silently disables and renders run 2x+ slower on eager fallbacks

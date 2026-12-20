@@ -15,7 +15,7 @@ from threading import RLock
 import torch
 import psutil
 
-from . import flux2_glue, textgen_cache, torch_mpp_qcache
+from . import flux2_glue, route_status, textgen_cache, torch_mpp_qcache
 
 _TAG = '[AppleSilicon-Optimized/flux3]'
 _installed = False
@@ -344,6 +344,7 @@ def install():
         # the gated-delta slot count to 16; the eager RoPE and activation sources are unchanged.
         # 0.2.44 adds Turing CUDA kernels and HIP priorities; eager sources unchanged.
         if version('comfy-kitchen') not in ('0.2.37', '0.2.38', '0.2.39', '0.2.40', '0.2.41', '0.2.42', '0.2.43', '0.2.44'):
+            route_status.stand_down('Flux.3 fast route', f"Comfy Kitchen {version('comfy-kitchen')} is not a checked version")
             return
     except (ImportError, ModuleNotFoundError):
         return

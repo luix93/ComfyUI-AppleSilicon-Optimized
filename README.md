@@ -664,13 +664,18 @@ API keys stay in a separate private server file, outside workflows and backups.
 - **Missing Metal compiler or failed native build:** verify the selected developer
   tools include Metal 4.1. Check the first compiler error; unavailable extensions
   use their existing fallback routes. M1–M4/older-macOS behavior is experimental.
+  `unknown type name 'bfloat'` on a conda Python is fixed: update the pack.
 - **A regression after an update:** restart after setting `ASFP8_NATIVE=0` to
   disable automatically enabled native groups. Explicit per-feature settings
   still win; compatibility/memory safeguards and connected approximation nodes
   are separate. Disable H3 approximation selectors/relaxed flags for an A/B test.
 - **Unexpected speed or output:** compare warm runs with identical settings.
-  `ASFP8_ATTN_DEBUG=1` logs attention routing and `ASFP8_EXEC_TRACE=1` provides
-  node timing. Keep these off for normal use.
+  At startup, look for a block that begins `N fast routes are off on ComfyUI …`:
+  it names every route that left ComfyUI's code alone because the ComfyUI, Comfy
+  Kitchen or PyTorch version is not one it was checked on. Those models keep the
+  same output at stock speed; updating ComfyUI and the pack turns the routes back
+  on. `ASFP8_ATTN_DEBUG=1` logs attention routing and `ASFP8_EXEC_TRACE=1`
+  provides node timing. Keep these off for normal use.
 - **High memory use:** keep SeedVR2 scheduling safeguards enabled; test small
   clips first. A text encoder larger than max(16 GiB, 30% of RAM) stays on the
   CPU, memory-mapped as in unpatched ComfyUI, so MiniMax-H3-Image fits a 48 GB

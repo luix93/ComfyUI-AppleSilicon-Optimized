@@ -503,6 +503,8 @@ def install():
     slot_max = getattr(gd, 'SLOT_MAX', None)
     make = getattr(LinearKV, 'deferred_tracker', None)
     if conv is None or decode is None or slot_max not in (8, 16) or make is None:
+        from . import route_status
+        route_status.stand_down('Qwen3.5 decode step', "Comfy Kitchen's gated-delta module differs from the versions this release was checked on")
         return  # a different Kitchen: keep its own path
 
     def tracked(device):

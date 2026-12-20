@@ -1,5 +1,35 @@
 # Release notes
 
+## December 20, 2026 — fixes from GitHub issues
+
+- **Fixed: H3 sparse attention ignored a ControlNet's pose** (issue #1). The H3 Fun
+  ControlNet runs one DiT block of its own beside each injection layer. The sparse
+  override counted those attention calls as model blocks, so every later block got
+  the dense or sparse setting meant for another one (60 counted for 50 blocks with
+  the pruned 10-layer ControlNet). The block number now comes from ComfyUI, and
+  the ControlNet's own blocks keep exact attention. The same change keeps the
+  numbering right when a cache skips blocks. On a 20-step 864 × 480 clip with a
+  Canny control video and SOL Metal fast, the output's edges match the control
+  as well as exact attention again (correlation 0.384, exact 0.383, old
+  counting 0.358, no ControlNet 0.02) at the same speed (144 s, exact 175 s).
+- **Fixed: `unknown type name 'bfloat'` on conda Pythons** (issue #3, PR #5 by
+  freepository). Metal picks its default shading-language version from the SDK the
+  Python executable was built against. A conda Python is stamped macOS 12, whose
+  default has no `bfloat`, so the DiT, Krea 2, SeedVR2 and Wan kernels failed to
+  compile at first use. All four now ask for Metal 4.1 like the pack's other
+  kernels. A test scans every extension for a compile without the pin. On a
+  Python where they already compiled (Metal 3.2 by default) nothing changes:
+  the 34-case regression reproduces every hashed tensor of December 16.
+- **Startup now says which fast routes are off** (issue #2). A route that does not
+  recognize the ComfyUI, Comfy Kitchen or PyTorch source it replaces leaves it
+  alone, and did so without a word. The November pack on ComfyUI 0.47 ran MOSS
+  with its whole route off: the reporter's 25-step 1248 × 832 workflow takes
+  30.8 s that way on an M5 Ultra, 17.5 s with the route on and 47 s unpatched.
+  The log now lists each such route with the file or version that differs;
+  nothing is printed when all routes are on. ComfyUI 0.45 and 0.46 still lose
+  MOSS's direct INT8 feed-forward call and YuE2's RoPE fusion (about 1% on that
+  MOSS workflow), and now say so.
+
 ## December 16, 2026 — ComfyUI v0.49.1, ACE Music Flash
 
 **ACE Music v1 Flash writes a one-minute song in 20 s; with the previous pack it took

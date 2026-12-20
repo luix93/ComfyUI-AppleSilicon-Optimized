@@ -29,7 +29,7 @@ from pathlib import Path
 
 import torch
 
-from . import torch_mpp_qcache
+from . import route_status, torch_mpp_qcache
 
 _TAG = '[AppleSilicon-Optimized/fibo2]'
 _MODEL_HASHES = {
@@ -407,8 +407,12 @@ def install():
         source_ok = hashlib.sha256(Path(f2.__file__).read_bytes()).hexdigest() in _MODEL_HASHES
     except OSError:
         source_ok = False
-    if (not source_ok or not lumina_attn_fast._installed
-            or not all(_function_matches(getattr(lumina_model, name), sha) for name, sha in _LUMINA_HASHES.items())):
+    lumina_ok = all(_function_matches(getattr(lumina_model, name, None), sha) for name, sha in _LUMINA_HASHES.items())
+    if not source_ok or not lumina_ok:
+        route_status.stand_down(
+            'Fibo 2 fast route',
+            ('comfy/ldm/fibo2/model.py' if not source_ok else 'comfy/ldm/lumina/model.py') + ' differs from the versions this release was checked on')
+    if not source_ok or not lumina_attn_fast._installed or not lumina_ok:
         return
     _f2 = f2
     original_sample = samplers.CFGGuider.inner_sample

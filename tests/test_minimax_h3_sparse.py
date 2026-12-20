@@ -1333,3 +1333,94 @@ def test_step_fraction_rounds_short_schedule_protection_outward():
     holder = sparse.H3SparseHolder(start_percent=.2, end_percent=.9,
                                    window_mode='step_fraction').prepare_timesteps(None, sigmas)
     assert holder.step_range == (1, 3, 4)
+
+
+# --- block index with model patches that run their own DiT blocks ------------
+
+def _policy_harness(monkeypatch, **kwargs):
+    """Holder plus a record of (reported block index, route) per main call."""
+    holder = _holder(min_sequence_tokens=0, **kwargs)
+    routes = []
+    monkeypatch.setattr(sparse, "_eligible", lambda *a: None)
+    monkeypatch.setattr(sparse, "_dense",
+                        lambda fn, q, k, v, h, kw: routes.append("dense") or q)
+    monkeypatch.setattr(
+        sparse, "_run_sparse",
+        lambda holder, q, k, v, scale: (routes.append("sparse"), (q[0], torch.tensor([[4]]), 16))[1])
+    return holder, routes
+
+
+def _attend(holder, options):
+    x = torch.zeros(1, 2, 1024, 128, dtype=torch.bfloat16)
+    sparse.sparse_attention_override(
+        None, x, x, x, 2, skip_reshape=True, skip_output_reshape=True,
+        transformer_options=options)
+
+
+def test_block_index_comes_from_comfyui_not_from_the_call_count(monkeypatch):
+    holder, routes = _policy_harness(
+        monkeypatch, dense_leading_blocks=2, dense_layers="33,34,35")
+    options = {sparse.STATE_KEY: holder}
+    for index in range(sparse.H3_BLOCK_COUNT):
+        options["block_index"] = index
+        _attend(holder, options)
+    dense = {i for i, route in enumerate(routes) if route == "dense"}
+    assert dense == {0, 1, 33, 34, 35}
+    assert holder.block_index == sparse.H3_BLOCK_COUNT
+
+
+@pytest.mark.parametrize("injection", [(0, 10, 20, 30, 40), tuple(range(0, 50, 5))])
+def test_controlnet_blocks_do_not_shift_the_block_index(monkeypatch, injection):
+    """Issue #1: the H3 Fun ControlNet runs one extra DiT block per injection
+    layer inside the base block's patch, with the same transformer options."""
+    holder, routes = _policy_harness(
+        monkeypatch, dense_leading_blocks=2, dense_layers="0,1,33,34,35")
+    options = {sparse.STATE_KEY: holder}
+    main_routes = {}
+    for index in range(sparse.H3_BLOCK_COUNT):
+        options["block_index"] = index
+        before = len(routes)
+        _attend(holder, options)                 # the base block
+        main_routes[index] = routes[before]
+        if index in injection:
+            _attend(holder, options)             # the control block
+            assert routes[-1] == "dense"
+    assert {i for i, r in main_routes.items() if r == "dense"} == {0, 1, 33, 34, 35}
+    assert holder.stats.patch_block_calls == len(injection)
+    assert holder.stats.calls == sparse.H3_BLOCK_COUNT + len(injection)
+    assert holder.stats.sparse_calls == sparse.H3_BLOCK_COUNT - 5
+    assert "unexpected_block_index" not in holder.stats.reasons
+    assert "model_patch_block" in holder.stats.reasons
+
+
+def test_a_block_skipped_by_a_cache_does_not_shift_later_blocks(monkeypatch):
+    holder, routes = _policy_harness(
+        monkeypatch, dense_leading_blocks=0, dense_layers="33")
+    options = {sparse.STATE_KEY: holder}
+    for index in (0, 1, 2, 33, 34):              # 3..32 served from a cache
+        options["block_index"] = index
+        _attend(holder, options)
+    assert routes == ["sparse", "sparse", "sparse", "dense", "sparse"]
+
+
+def test_the_same_block_is_claimed_again_in_the_next_evaluation(monkeypatch):
+    holder, routes = _policy_harness(monkeypatch, dense_leading_blocks=0)
+    options = {sparse.STATE_KEY: holder, "block_index": 49}
+    _attend(holder, options)
+    video = torch.zeros(1, 16, 4, 8, 8)
+    audio = torch.zeros(1, 8, 4, 2)
+    holder.begin_evaluation(video, audio, 0.5)
+    holder.target_rows = 100
+    assert holder.core_block is None
+    _attend(holder, options)                     # stale index, new evaluation
+    assert routes == ["sparse", "sparse"]
+    assert holder.stats.patch_block_calls == 0
+
+
+def test_without_a_core_block_index_calls_are_counted_as_before(monkeypatch):
+    holder, routes = _policy_harness(monkeypatch, dense_leading_blocks=2)
+    options = {sparse.STATE_KEY: holder}
+    for _ in range(4):
+        _attend(holder, options)
+    assert routes == ["dense", "dense", "sparse", "sparse"]
+    assert holder.block_index == 4

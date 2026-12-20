@@ -27,7 +27,7 @@ from contextvars import ContextVar
 from pathlib import Path
 
 import torch
-from . import torch_mpp_qcache
+from . import route_status, torch_mpp_qcache
 
 _TAG = '[AppleSilicon-Optimized/MOSS]'
 _installed = False
@@ -722,6 +722,7 @@ def install():
         # RoPE/AdaLN are again byte-identical.
         # 0.2.44 adds Turing CUDA kernels and HIP priorities; eager RoPE/AdaLN byte-identical.
         if version('comfy-kitchen') not in ('0.2.38', '0.2.39', '0.2.40', '0.2.41', '0.2.42', '0.2.43', '0.2.44'):
+            route_status.stand_down('MOSS fast route', f"Comfy Kitchen {version('comfy-kitchen')} is not a checked version")
             return
         import comfy.ldm.moss_image.model as m
         import comfy.ops as ops
@@ -732,10 +733,15 @@ def install():
                 and _matches(adaln, _ADALN_HASH)
                 and _function_matches(getattr(ops, '_situ_eager', None), _SITU_HASH)
                 and ops.INPUT_ACT_EAGER.get('situ') is ops._situ_eager):
+            source = ('comfy/ldm/moss_image/model.py' if not any(_matches(m, sha) for sha in _MODEL_HASHES)
+                      else "Comfy Kitchen's eager RoPE/AdaLN or ComfyUI's SiTU activation")
+            route_status.stand_down('MOSS fast route', f'{source} differs from the versions this release was checked on')
             return
     except ImportError:
         return
     _direct_ffn_supported = any(_matches(ops, sha) for sha in _OPS_HASHES)
+    if not _direct_ffn_supported:
+        route_status.stand_down('MOSS INT8 FFN route', 'comfy/ops.py differs from the versions this release was checked on')
     original_input_act = ops.linear_input_act
     ops.linear_input_act = functools.wraps(original_input_act)(
         lambda *a, **k: _linear_input_act(original_input_act, *a, **k))
