@@ -70,7 +70,7 @@ static id<MTLComputePipelineState> pipeline(NSString* name) {
   static id<MTLLibrary> lib=nil;
   if(states[name])return states[name];
   if(!lib) {
-    auto opts=[MTLCompileOptions new];opts.mathMode=MTLMathModeSafe;
+    auto opts=[MTLCompileOptions new];opts.mathMode=MTLMathModeSafe;opts.languageVersion=MTLLanguageVersion4_1;
     NSError* error=nil;lib=[MPSDevice::getInstance()->device() newLibraryWithSource:[NSString stringWithUTF8String:source] options:opts error:&error];
     TORCH_CHECK(lib,"Krea2 compile: ",error?error.localizedDescription.UTF8String:"");
   }

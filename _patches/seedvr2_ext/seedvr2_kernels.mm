@@ -155,6 +155,9 @@ static id<MTLComputePipelineState> pipeline(NSString* name) {
   if(!lib) {
     auto opts=[MTLCompileOptions new];
     if(@available(macOS 15.0,*))opts.mathMode=MTLMathModeSafe;else opts.fastMathEnabled=NO;
+    // bfloat is a Metal 4.1 built-in type (macOS 27); the default MSL language
+    // version rejects it. Pin 4.1 like the fp8_ext/int8_ext/sol_ext/mfa4_ext kernels.
+    if(@available(macOS 27.0,*))opts.languageVersion=MTLLanguageVersion4_1;
     NSError* error=nil;
     lib=[MPSDevice::getInstance()->device() newLibraryWithSource:[NSString stringWithUTF8String:source] options:opts error:&error];
     TORCH_CHECK(lib,"SeedVR2 Metal compile: ",error?error.localizedDescription.UTF8String:"");
