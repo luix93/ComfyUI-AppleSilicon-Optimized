@@ -1,0 +1,29 @@
+{
+  "native": {
+    "__init__.py": "3ab3ac0b63a1c50327cae045374942da2429d9131ff3f50be816ef25d3901b67",
+    "attention.metal": "6bdd607b9d9aa07d191a086d2982196e3dbec10d9a9681bf0b2aeedcf0357868",
+    "backend.json": "75a981caeeb12f466701b258500070a65bad45c6bf1ab48b4a7d3ff6023e5ca3",
+    "experts.metal": "89aba911eac349c8342faae68f672eca1b364c28be22d25ea2a93c44d2f76071",
+    "fusion.metal": "3b5c59a483f369d7fe4e4ee5a4c2cc210e9d968ec26f344007be49ad0be9e710",
+    "kernels.py": "42973979216e7011411fdd7b160592ad0ebea9da8ad90a12cce0e6cafc3a97a4",
+    "projections.metal": "73e08404e07059b7debf1f004b5618273d7febe2fb0e56dbdfcf0cb7cd12eccc",
+    "projections.py": "9e0d495b1080bd9d555f87963267c84a9ee9e9055d776a2b37c37b1121c96a0a",
+    "reduction.metal": "670207d0d2cd6c105259ec93ce00b2cca7494b06320e2b71b03b30d899e60e2c",
+    "rotation.metal": "55ca9cdc47a0e5db02ef0d23a6630c278f65d26df5040ede6cb123b7c139aa8c"
+  },
+  "overlay": "18df3555316a18d4331e49143fd74fa30e010c753b1eda5ba3d4ebb1af33718c",
+  "dense": {
+    "__init__.py": "9d21c680b582f0d004707d46f5eacb47aec193c0eb4702bf0720731381ce7ab1",
+    "magi2_dense.metal": "fdc51bac81b3f3bd8e2b02479a2e27d2ee85b34f4a86b42964cc65ede0abd969",
+    "magi2_dense.py": "d919345d4a3f78fce24ee8c95b48b2e2352941dc96225e69110e3a4f8d314dcc",
+    "magi2_expert.metal": "1be8255999d1f23a355e0f7a3aa60e09c1e37ccc13a21c2889ece0a0992387b0",
+    "magi2_expert.py": "5d1c7b2a4d8c8280e15ddff6d07eeeea0c94ae7d69925def74d9837d75cb9c4a",
+    "magi2_kv.metal": "70bbf58f26ffe445035bc066cb04791cda78ce2ba0cc9afcbd9418d9edcc44ea",
+    "magi2_linear.py": "51c3046a5234bf215ebd2649b16330fa8d22e87077a570ca4c91f56bfb22e95f",
+    "reuse.py": "98e035db46244a977732c44ff0c7ed8ebaa3ec4d786f96fb755a7f1c5ba3799c",
+    "tiles/__init__.py": "9c08f6cf75d3d146f978f43c9e70a0cebcf177888c6a9e41119a54e05cbfba16",
+    "tiles/attention.metal": "3675110ef453613025a2046a1d0740f59bae8e905c7075dec460b7593dbcfbe0",
+    "tiles/attention.py": "ac490d9500642fc888c8964b2897c4b2338f031ac6cfb0fbe7d9e99a4dc45a78",
+    "tiles/layout.py": "5b34f488e661becb0a6cd342078953a5d18ec7c21ea65e730bf378541eab2c10"
+  }
+}

@@ -1,0 +1,278 @@
+{
+  "through": 121,
+  "until": 9.68,
+  "takes": {
+    "bf16": {
+      "name": "Full BF16",
+      "workflow": 18,
+      "action": 121,
+      "sha256": "b9199095475fdd1f15ae7186075c14a8e411c97876ac59de833a913d1d1233ad",
+      "audio": {
+        "samples": 441000,
+        "peakDBFS": -5.392,
+        "rmsDBFS": -19.861,
+        "leftRightCorrelation": 0.99502,
+        "sideToStereoDB": -25.973,
+        "overFullScale": 0,
+        "differentSamplePairs": 441000
+      },
+      "cuts": [
+        121,
+        122,
+        123,
+        124
+      ],
+      "duplicates": [
+        123
+      ]
+    },
+    "dense": {
+      "name": "Dense INT8",
+      "workflow": 19,
+      "action": 121,
+      "sha256": "8489731786f5d1f766cbd163d99f7ab5b4c8f6828462818cc57f845a73a8396d",
+      "audio": {
+        "samples": 441000,
+        "peakDBFS": -5.629,
+        "rmsDBFS": -19.839,
+        "leftRightCorrelation": 0.99482,
+        "sideToStereoDB": -25.777,
+        "overFullScale": 0,
+        "differentSamplePairs": 440999
+      },
+      "cuts": [
+        121,
+        122,
+        123,
+        124
+      ],
+      "duplicates": [
+        123
+      ]
+    },
+    "spatial50": {
+      "name": "Spatial 50%",
+      "workflow": 20,
+      "action": 121,
+      "sha256": "60f105771ea0629c55047ac42bdd165d57c7e4603485cf7128f11f4e33b8daa1",
+      "audio": {
+        "samples": 441000,
+        "peakDBFS": -5.621,
+        "rmsDBFS": -19.818,
+        "leftRightCorrelation": 0.99384,
+        "sideToStereoDB": -25.07,
+        "overFullScale": 0,
+        "differentSamplePairs": 441000
+      },
+      "cuts": [
+        121,
+        122,
+        123,
+        124
+      ],
+      "duplicates": [
+        123
+      ]
+    },
+    "spatial12": {
+      "name": "Spatial 12.5%",
+      "workflow": 21,
+      "action": 121,
+      "sha256": "2b311ab0a46c5545f9ad72794abf73ec6ea2c30c1c6a746949bdd8d6326b76a7",
+      "audio": {
+        "samples": 441000,
+        "peakDBFS": -3.002,
+        "rmsDBFS": -18.668,
+        "leftRightCorrelation": 0.99137,
+        "sideToStereoDB": -23.616,
+        "overFullScale": 0,
+        "differentSamplePairs": 441000
+      },
+      "cuts": [
+        121,
+        122,
+        123,
+        124
+      ],
+      "duplicates": []
+    },
+    "spark": {
+      "name": "Spark 12.5%",
+      "workflow": 28,
+      "action": 121,
+      "sha256": "5e5ab57d06e374190daf4180f9645e86d100da678c005983c898a43be2e6bb8e",
+      "audio": {
+        "samples": 441000,
+        "peakDBFS": -5.294,
+        "rmsDBFS": -19.794,
+        "leftRightCorrelation": 0.99531,
+        "sideToStereoDB": -26.185,
+        "overFullScale": 0,
+        "differentSamplePairs": 439976
+      },
+      "cuts": [
+        121,
+        122,
+        123,
+        124
+      ],
+      "duplicates": [
+        123
+      ]
+    }
+  },
+  "pairs": {
+    "bf16__dense": {
+      "action": {
+        "count": 121,
+        "start_s": 0.0,
+        "until_s": 9.68,
+        "meanAbsY": 7.60405,
+        "meanSSIM_Y": 0.861998,
+        "meanSSIM_YUV": 0.893285,
+        "maxMeanAbsTime_s": 8.72
+      },
+      "all": {
+        "count": 125,
+        "start_s": 0.0,
+        "until_s": 10.0,
+        "meanAbsY": 7.3611,
+        "meanSSIM_Y": 0.86641,
+        "meanSSIM_YUV": 0.896696,
+        "maxMeanAbsTime_s": 8.72
+      }
+    },
+    "bf16__spatial50": {
+      "action": {
+        "count": 121,
+        "start_s": 0.0,
+        "until_s": 9.68,
+        "meanAbsY": 9.1698,
+        "meanSSIM_Y": 0.830844,
+        "meanSSIM_YUV": 0.87007,
+        "maxMeanAbsTime_s": 1.6
+      },
+      "all": {
+        "count": 125,
+        "start_s": 0.0,
+        "until_s": 10.0,
+        "meanAbsY": 8.8776,
+        "meanSSIM_Y": 0.836249,
+        "meanSSIM_YUV": 0.874222,
+        "maxMeanAbsTime_s": 1.6
+      }
+    },
+    "bf16__spatial12": {
+      "action": {
+        "count": 121,
+        "start_s": 0.0,
+        "until_s": 9.68,
+        "meanAbsY": 20.36127,
+        "meanSSIM_Y": 0.723324,
+        "meanSSIM_YUV": 0.787438,
+        "maxMeanAbsTime_s": 9.2
+      },
+      "all": {
+        "count": 125,
+        "start_s": 0.0,
+        "until_s": 10.0,
+        "meanAbsY": 19.71369,
+        "meanSSIM_Y": 0.732156,
+        "meanSSIM_YUV": 0.794223,
+        "maxMeanAbsTime_s": 9.2
+      }
+    },
+    "bf16__spark": {
+      "action": {
+        "count": 121,
+        "start_s": 0.0,
+        "until_s": 9.68,
+        "meanAbsY": 8.74698,
+        "meanSSIM_Y": 0.852536,
+        "meanSSIM_YUV": 0.88745,
+        "maxMeanAbsTime_s": 9.6
+      },
+      "all": {
+        "count": 125,
+        "start_s": 0.0,
+        "until_s": 10.0,
+        "meanAbsY": 8.46889,
+        "meanSSIM_Y": 0.857246,
+        "meanSSIM_YUV": 0.891044,
+        "maxMeanAbsTime_s": 9.6
+      }
+    },
+    "dense__spatial50": {
+      "action": {
+        "count": 121,
+        "start_s": 0.0,
+        "until_s": 9.68,
+        "meanAbsY": 9.99281,
+        "meanSSIM_Y": 0.82366,
+        "meanSSIM_YUV": 0.863946,
+        "maxMeanAbsTime_s": 8.72
+      },
+      "all": {
+        "count": 125,
+        "start_s": 0.0,
+        "until_s": 10.0,
+        "meanAbsY": 9.67416,
+        "meanSSIM_Y": 0.829296,
+        "meanSSIM_YUV": 0.868294,
+        "maxMeanAbsTime_s": 8.72
+      }
+    },
+    "dense__spatial12": {
+      "action": {
+        "count": 121,
+        "start_s": 0.0,
+        "until_s": 9.68,
+        "meanAbsY": 20.59495,
+        "meanSSIM_Y": 0.722546,
+        "meanSSIM_YUV": 0.787284,
+        "maxMeanAbsTime_s": 9.2
+      },
+      "all": {
+        "count": 125,
+        "start_s": 0.0,
+        "until_s": 10.0,
+        "meanAbsY": 19.93977,
+        "meanSSIM_Y": 0.731402,
+        "meanSSIM_YUV": 0.794074,
+        "maxMeanAbsTime_s": 9.2
+      }
+    },
+    "dense__spark": {
+      "action": {
+        "count": 121,
+        "start_s": 0.0,
+        "until_s": 9.68,
+        "meanAbsY": 9.44702,
+        "meanSSIM_Y": 0.842634,
+        "meanSSIM_YUV": 0.879442,
+        "maxMeanAbsTime_s": 8.72
+      },
+      "all": {
+        "count": 125,
+        "start_s": 0.0,
+        "until_s": 10.0,
+        "meanAbsY": 9.14639,
+        "meanSSIM_Y": 0.847661,
+        "meanSSIM_YUV": 0.883293,
+        "maxMeanAbsTime_s": 8.72
+      }
+    }
+  },
+  "overSpatial12": {
+    "bf16": {
+      "closerMAE": 121,
+      "closerSSIM": 121,
+      "outOf": 121
+    },
+    "dense": {
+      "closerMAE": 121,
+      "closerSSIM": 121,
+      "outOf": 121
+    }
+  }
+}

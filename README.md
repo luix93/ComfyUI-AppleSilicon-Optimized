@@ -1,168 +1,102 @@
 # ComfyUI-AppleSilicon-Optimized
 
-An Apple Silicon acceleration and compatibility pack for ComfyUI, with maximum
-acceleration validated on **M5 chips: M5 Max and M5 Ultra have been tested**.
-Support for earlier chips is experimental. Use the **latest macOS (currently
-macOS 27)** for maximum acceleration: our full native kernels rely on **Metal
-4.1**. The node configures the tested Python dependencies and runtime settings
-automatically; standard workflows need no acceleration node or main flag.
-It makes FP8/INT8 models work on MPS and accelerates sampling, attention and
-video/image VAEs using custom Metal kernels and runtime patches.
+Run FP8 and INT8 models on Mac and speed up image, video, audio and 3D
+workflows with Metal kernels for Apple Silicon. Standard workflows pick up
+compatible optimizations automatically. The most recent tests used an
+**M5 Ultra**. M5 Max has earlier coverage. M1–M4 support is experimental.
 
-**Our tested exact optimizations are bit-exact:** they preserve identical output
-bytes against their documented reference. This guarantee does not extend to
-every quantized compatibility path or optional approximate mode; see the
-[numerics policy](#numerics-policy).
+**Latest core check on ComfyUI v0.50.0** · [`507b5830`](https://github.com/Comfy-Org/ComfyUI/commit/507b58302b1a4c466d64be50aca5173c88c30da6) · 25 commits after the tag · **31 December 2026**
 
-The pack also includes optional H3 acceleration/LoRA controls, Prompt Studio,
-and Apple Silicon Super Resolution. Cache, sparse attention, token reduction,
-opt-in INT8 attention and relaxed H3 modes are explicit workflow choices.
-[Latest changes](#latest-results--m5-ultra-80-gpu-cores).
+PyTorch 2.15.0 · torchvision 0.29.2 · Comfy Kitchen 0.2.45 · frontend 1.62.4 · Manager 4.8
 
-The complete source bundle is **[GPL-3.0](LICENSE)** because it includes
-Spectrum and ComfyUI-derived code. Original MIT/BSD/Apache notices are retained; model weights have their
-own terms. See [third-party provenance and notices](THIRD_PARTY_NOTICES.md).
+[Install or update](#installation) · [Five starter workflows](workflows/README.md) ·
+[Compatibility](#supported-configurations) · [Timings](#latest-results--m5-ultra-80-gpu-cores) ·
+[Settings](#environment-variables) · [Release notes](CHANGELOG.md)
 
-[Installation](#installation) · [Performance](#latest-results--m5-ultra-80-gpu-cores)
-· [Numerics](#numerics-policy) · [Settings](#environment-variables)
-· [Credits and licenses](#credits)
+## What changed since December 20
+
+- **MiniMax H3** gains [Spark Metal](docs/h3-acceleration.md#spark-metal-for-standard-h3-video)
+  at 10%, 12.5% and 20%,
+  Forecast Cache and downstream LoRA controls in **H3 Acceleration · Simple**.
+  The [exact query cache](benchmarks/m5-ultra-h3-131k.md) now supports up to
+  131,072 packed tokens. [pi-H3 1.5](docs/pi-h3.md) pairs each two- or four-step
+  adapter with its schedule and includes a DWD decoder. Try the
+  [short four-step example](workflows/pi_h3_4step_spark.json).
+- **MAGI-2** runs as an [optional M5 Ultra companion](integrations/magi2/README.md)
+  with streamed INT4 ConvRot weights, optimized BF16, dense and spatial INT8,
+  Spark, RIFE and two [eight-step UniPC2 modes](integrations/magi2/UNIPC.md).
+  A 10-second Breakwater clip took **9m 53s** with 16-step Euler and **5m 05s**
+  with eight-step LogSNR. Both used Spark 12.5%. The shots differ.
+- **INT8 Metal Dense Attention** is a new, off-by-default setting under
+  **Settings → Apple Silicon → Attention**. It applies to eligible M5 calls
+  in newly queued jobs. Use [per-model controls](docs/int8-attention.md) to
+  override it. The [2048 × 2048 tests](benchmarks/m5-ultra-dense-default.md)
+  cover Krea 2, MOSS and Ideogram 4. Wan and Tatami also have Simple nodes.
+- **ComfyUI 0.50 examples** show our ImageSR precision selector, Tatami
+  adapters, H3 Character Swap, Forecast Cache and Wan ID-V2V controls. The [offline installer](integrations/m5_comfy050/README.md)
+  includes generated demo inputs and checks the selected models.
+- **Compatibility fixes** restore the MOSS, FLUX.3 and YuE2 fast paths, keep opaque
+  alpha intact during Lanczos resizing, bound large MPS attention tiles and
+  fix SDForcer geometry on Mac. Text generation adds packed W3 products and
+  wider DFlash verification. Three H3 comparison graphs now preserve their
+  sampler, step count and video bit depth on import. MOSS at 1248 × 832 went from
+  [31.27 s to 17.63 s warm](benchmarks/m5-ultra-comfy0500-dec29.md#follow-up-timings)
+  after the fast path was restored.
+
+**MAGI-2 terms** · The separate companion includes materials subject to the
+[MAGI Model Community License](integrations/magi2/LICENSE), including its
+acceptable-use policy and restrictions on commercial use, training and
+redistribution. Review its [notice](integrations/magi2/NOTICE) and
+[modifications](integrations/magi2/MODIFIED.md). The Apple Silicon node pack
+uses [GPL-3.0](LICENSE). Model weights are separate and have their own terms.
+
+## Choose a workflow
+
+The main template picker now offers **five** starters. The [workflow guide](workflows/README.md)
+lists required models, optional components and the full comparison library.
+
+| Task | Start with |
+|---|---|
+| Generate video with audio | [H3 Spark](workflows/h3_spark.json) or [pi-H3 in four steps](workflows/pi_h3_4step_spark.json) |
+| Write prompts | [Prompt Studio](workflows/apple_silicon_prompt_studio.json) with a [configured endpoint](docs/prompt-studio.md) |
+| Upscale 2× | [Image](workflows/apple_silicon_vsr_neural_image.json) or [video](workflows/apple_silicon_vsr_neural_video.json) with the [optional VSR runtime](docs/super-resolution.md) |
+
+Each example uses a custom node. The two optional installers start with **four of seven** [ComfyUI 0.50 examples](integrations/m5_comfy050/README.md)
+and **four of 28** [MAGI-2 examples](integrations/magi2/README.md). Use `--only`
+with workflow numbers or `--all-workflows` for the whole set. Existing user
+workflows stay in place. Scripts that read the main pack's API exports should
+use [`workflows/api/`](workflows/api/) now.
+
+For a fixed-seed comparison, start with the global INT8 switch off and check
+the graph's own settings. Both H3 starters explicitly select Spark. **Exact**
+means byte-identical to the stated reference on the tested path. INT8 attention,
+Spark, temporal reuse and different samplers can change the video, image or audio.
+See the [numerics policy](#numerics-policy).
+
 ## Installation
 
-**Install the node pack, then launch ComfyUI.** On Apple Silicon, the first
-prestartup runs setup automatically using that instance's Python, including
-ComfyUI Desktop. No separate installer command is needed for a plain clone.
-The installer selects our tested
-**PyTorch 2.15.0 + torchvision 0.29.2** profile when the existing build is not
-reviewed; Python 3.10 gets **2.14.1 + 0.29.1**, because PyTorch 2.15 publishes no
-3.10 wheel. This includes replacing newer untested builds. Reviewed
-2.14.0/0.29.0, 2.14.1/0.29.1 and 2.15.0/0.29.2 installations are kept when their
-source revision, imports and native-extension headers match, so an existing
-2.14.x install is not upgraded automatically. Torchaudio is preserved.
+**Updating an existing clone** · Stop ComfyUI and update this node pack through
+Manager or run `git pull --ff-only` inside `custom_nodes/ComfyUI-AppleSilicon-Optimized`.
+Restart ComfyUI and refresh the browser. The installer leaves ComfyUI core at
+its current revision. MAGI-2 has a [separate install and upgrade step](integrations/magi2/README.md#install-on-another-copy-of-comfyui).
 
-**Moving an existing install to 2.15:** stop ComfyUI and run
-`./.venv/bin/python -m pip install torch==2.15.0 torchvision==0.29.2`, then
-`install.py --check`. Every exact route stays exact on 2.15, and timings equal
-2.14.1, with faster FP8 decode and YuE2. Fixed-seed outputs change slightly,
-because PyTorch 2.15 itself changed some native ops
-([report](benchmarks/m5-ultra-torch215-nov09.md)).
+**New installation** · Use [Manager](#comfyui-manager) or [clone the repository](#clone--comfyui-desktop).
+Setup runs in that instance's Python before Torch loads. You need an Apple
+Silicon Mac, a virtual environment and a supported Python 3.10–3.14 build.
+The full native paths need a Metal 4.1 compiler and toolchain. Testing used
+macOS 27.0.1. The torchvision wheels exclude Python 3.14.1.
 
-Requirements: an Apple Silicon Mac, ComfyUI in a virtual environment, and Python
-3.10–3.14 supported by the selected wheels (3.11+ for PyTorch 2.15). Python
-3.14.1 is excluded by our torchvision wheel's requirements. The full native kernels need a Metal 4.1
-compiler/toolchain; our current measurements use **macOS 27 / M5 Ultra**.
-Older Apple Silicon attempts the enabled routes with existing fallbacks, but
-M1–M4 performance and parity are not yet validated.
+**Check your PyTorch version first.** Setup can replace an unreviewed build,
+including a newer one. It selects PyTorch 2.15.0 and torchvision 0.29.2 on
+Python 3.11+ or 2.14.1 and 0.29.1 on Python 3.10. Reviewed 2.14.0/0.29.0,
+2.14.1/0.29.1 and 2.15.0/0.29.2 pairs are kept when source, import and header
+checks pass. Torchaudio is preserved. To keep an existing build, see the
+[opt-out instructions](#check-opt-out-and-troubleshoot) before launching.
 
-**Latest runtime check: PyTorch 2.15.0** (now the default), on ComfyUI v0.44.2,
-November 9. All 35 cases run with every route active, and each build-gated
-route is byte-identical to PyTorch's own path on 2.15. A same-session A/B against 2.14.1
-gives equal timings. 2.15 adds two gains: FP8 weight decode through the new
-native MPS cast (2.3–44× faster, same bytes) and YuE2 about 7% faster. See the
-[PyTorch 2.15 report](benchmarks/m5-ultra-torch215-nov09.md).
-
-**Latest core check: ComfyUI v0.49.1** (December 16), with **PyTorch 2.15.0 /
-Kitchen 0.2.44**. All 35 cases repeat their bytes and equal the v0.48.2 run in every
-hashed output, and 13 stock-reference cases equal stock ComfyUI on this core. Timings
-are level or slightly better. Guards reopened after review: Kitchen 0.2.44 (Flux.3,
-MOSS), `ops.py` and the MOSS model source; the core's new Seamless Tiling node is
-carried through the pack's attention routes. New models in this core: ACE Music v1
-Flash writes a one-minute song in 20 s, Direct3D-V3-1.1 refines a mesh in 122 s and
-SenseNova-Realita runs on the H3 route. The suite and the new models were also timed
-without the pack:
-[patched vs unpatched](benchmarks/m5-ultra-comfy0491-dec16.md#unpatched-comfyui-on-this-core).
-See the [v0.49.1 report](benchmarks/m5-ultra-comfy0491-dec16.md).
-
-**Previous core check: ComfyUI v0.48.2** (December 14), with **PyTorch 2.15.0 /
-Kitchen 0.2.43**. All 35 cases repeat their bytes and 13 stock-reference cases
-equal stock ComfyUI on this core; Ideogram 4 and BiRefNet change bytes against
-v0.47.1 from upstream changes. Guards reopened after review: Kitchen 0.2.43
-(Flux.3, MOSS), `llama.py` (YuE2 RoPE), the SeedVR2 VAE source. Timings are
-flat against v0.47.1: 32 of 35 cases within 1.7% or faster, and the YuE2 and
-H3 cases that read 1–3% slower are equal when both cores run in one session.
-The suite was also timed on v0.48.2 without the pack:
-[patched vs unpatched](benchmarks/m5-ultra-comfy0482-dec14.md#unpatched-comfyui-on-this-core).
-Models new in this core: Ideogram 4.6 runs 1.5–1.9× faster than unpatched,
-Direct3D-V3 3.8× (396–405 → 105–106 s, equal to ComfyUI's own path), BiRefNet
-v2 11–20×, and FastPan2 completes in 132 s with the VSA2 sparse attention it
-is trained with running on Metal (ComfyUI on a Mac falls back to dense)
-([report](benchmarks/m5-ultra-new-models-dec14.md)). See the
-[v0.48.2 report](benchmarks/m5-ultra-comfy0482-dec14.md).
-
-**Earlier core check: ComfyUI v0.47.1** (December 2), with **PyTorch 2.15.0 /
-Kitchen 0.2.42 / frontend 1.59.15**. All 35 cases repeat their bytes, the core
-changes no tested output, and 13 stock-reference cases equal stock ComfyUI on
-this core. The suite was also timed on v0.47.1 without the pack in the same
-session: [patched vs unpatched](benchmarks/m5-ultra-comfy0471-dec02.md#unpatched-comfyui-on-this-core).
-Three guards closed on the new core and were reopened after review,
-each byte-identical to its closed run:
-- Kitchen 0.2.42 admitted for Flux.3 and MOSS.
-- New `ops.py` and `llama.py` sources admitted (MOSS direct FFN, YuE2 RoPE).
-
-Timings match November 9 except long jobs, which ran 2–7% slower from heat
-soak on the test machine; the previous core shows the same in the same
-session. RelayVSR and the image-to-3D workflows reproduce their reference
-bytes. See the [v0.47.1 report](benchmarks/m5-ultra-comfy0471-dec02.md).
-
-**Previous nightly check: ComfyUI master `fca60fe7`** (November 9, RelayVSR core),
-with **PyTorch 2.15.0 / Kitchen 0.2.41 / frontend 1.58.5**. All 35 cases are
-byte-identical to v0.44.2 on the same torch. Five routes stood down on the new
-core and were repaired, each byte-identical to its unrepaired run:
-- Kitchen 0.2.41 admitted for Flux.3 and MOSS.
-- New `ops.py`, `llama.py` and SeedVR2 VAE sources admitted.
-- YuE2's INT8 DiT keeps the pack's Metal kernel after upstream changed a merged
-  gate/up call.
-
-Timings match v0.44.2. RelayVSR itself is not yet tested. See the
-[nightly report](benchmarks/m5-ultra-comfy-nightly-fca60fe7-nov09.md).
-
-**H3 exactness fix (November 9):** since PyTorch 2.14, H3's fused DiT
-RMSNorm/RoPE kernels had followed PyTorch 2.13's rounding, off by 1 BF16 ULP
-in about a fifth of values. They now match the eager ops byte for byte, and a
-4-step H3 run equals the upstream DiT path in all 9 compared tensors with the
-o-projection fusion off. Speed is unchanged. H3 output bytes change from
-earlier pack versions.
-
-**DiT stock-parity fix (November 9):** the Z-Image, Flux.2, Ideogram 4, Krea2,
-LTX and Wan fusions, and Fibo 2.0's exact route, now produce ComfyUI's own bytes.
-Each workflow matches its kill-switch run in every compared tensor. They had
-drifted to 20–28 dB PSNR because of PyTorch 2.13-style norm rounding, a wrong
-default norm epsilon, FMA-contracted RoPE, attention inputs in a different
-memory layout (SDPA's bytes depend on strides) and block glue from older
-ComfyUI. Speed is unchanged except Flux.2 and LTX sampling, about 3–4% slower
-and still faster than stock. Output bytes of these models change from earlier
-pack versions.
-
-**Latest stable regression: ComfyUI
-[v0.44.2](https://github.com/Comfy-Org/ComfyUI/releases/tag/v0.44.2)** (stable,
-`e6515b16`), with **PyTorch 2.14.1 / Kitchen 0.2.40 / frontend 1.57.6**. On
-November 8, 35 workflow/mode/preprocessor cases completed twice.
-- **Bytes:** every compared tensor is byte-identical to the
-  [November 1 regression](benchmarks/m5-ultra-comfy0432-nov01.md). There is no
-  upstream numerical change.
-- **Repairs:** the H3 VAE fast path follows upstream's split attention API
-  (decode 11.85 → 10.43 s), and MOSS admits the new `ops.py`. Each repaired case
-  is byte-identical to the same case run without the repair.
-- **Timings** are in line with November 1, so the table keeps the v0.43.2
-  values.
-- **Scope:** H3 covered exact, SOL Metal fast and Dense Metal balanced; Wan
-  covered the four-step workflow.
-
-[Repairs, timings and scope](benchmarks/m5-ultra-comfy0442-nov08.md). The
-[November 1 regression](benchmarks/m5-ultra-comfy0432-nov01.md) (v0.43.2) holds
-the current timings, the Fibo 2.0 / MOSS / Flux.3 / YuE2 repairs and the Flux.2
-VAE's switch to FP16.
-The [October 19 regression](benchmarks/m5-ultra-comfy0421-smoke.md) (core
-`8f04fd6e`, including Wan's upstream numerical change and SeedVR's synthetic inputs),
-the [preceding nightly check](benchmarks/m5-ultra-comfy0413-nightly-smoke.md)
-and the [v0.41.2 check](benchmarks/m5-ultra-comfy0412-smoke.md) retain prior evidence.
-
-**Stock/optimized benchmark core:** `v0.39.0-33-g1d2ea294` — package version **0.39.0**,
-33 commits after the v0.39.0 tag, at
-[`1d2ea2948d33dfda4d7cfe58c6d234968aa62cf8`](https://github.com/Comfy-Org/ComfyUI/commit/1d2ea2948d33dfda4d7cfe58c6d234968aa62cf8).
-This is the checkout used for established stock/optimized pairs, not the tagged
-v0.39.2 release. The complete table also includes Flux.3 on **v0.41.2**, MOSS on
-**core `7a283320`**, and latest regression timings. The installer manages the
-tested Torch profile; it does not pin or update ComfyUI core.
+To move an existing virtual environment to 2.15, stop ComfyUI and run
+`./.venv/bin/python -m pip install torch==2.15.0 torchvision==0.29.2`
+from the ComfyUI directory. Then run the check below. PyTorch changes can
+affect fixed-seed outputs. [Comparison with 2.14.1](benchmarks/m5-ultra-torch215-nov09.md).
 
 ### ComfyUI-Manager
 
@@ -232,7 +166,7 @@ global/system interpreter and leaves non-Apple-Silicon environments unchanged.
 individual feature overrides still take priority. Approximate H3 modes remain off
 unless selected explicitly. See [all settings](#environment-variables).
 
-**M5 Max attention regression:** earlier package versions incorrectly required
+**Earlier M5 Max attention regression** · earlier package versions incorrectly required
 Ultra-specific custom-kernel validation before selecting native PyTorch 2.14.
 Installing the pack could therefore select older attention paths instead. The
 startup selection is now independent; this fix has routing-unit-test coverage,
@@ -253,42 +187,123 @@ stripped Torch headers from a matching local cache. `ASFP8_AUTOFIX=0` disables
 that helper. Neither optional Super Resolution weights/runtime nor LLM models
 are downloaded by the main installer; their separate setup is documented in
 [Super Resolution](docs/super-resolution.md) and [Prompt Studio](docs/prompt-studio.md).
+
 ## Supported configurations
 
-**Latest ComfyUI releases are supported**, with source checks controlling which
-native fast paths can run.
-**Latest regression:** November 8, 2026, ComfyUI
-[v0.44.2](https://github.com/Comfy-Org/ComfyUI/releases/tag/v0.44.2) (stable,
-`e6515b16`), with frontend 1.57.6 and Kitchen 0.2.40. 35 cases were run twice
-and match the November 1 bytes in every compared tensor.
-[Regression report](benchmarks/m5-ultra-comfy0442-nov08.md).
-**Timing-confirmed regression:** November 1, 2026, ComfyUI
-[v0.43.2](https://github.com/Comfy-Org/ComfyUI/releases/tag/v0.43.2) (stable,
-`423cbd20`), with frontend 1.57.4 and Kitchen 0.2.40. This is the checkout
-behind the latest timings below. v0.43.2, the October 23 nightly `7a283320` and
-v0.42.x retain their reviewed hashes. Unreviewed source
-revisions use compatibility fallbacks rather than a claim of validated maximum
-acceleration. [Regression results and scope](benchmarks/m5-ultra-comfy0432-nov01.md).
-
-| Configuration | Validation status |
+| ComfyUI build | What we verified on M5 Ultra |
 |---|---|
-| M5 Ultra, 80 GPU cores / 256 GB, macOS 27, **PyTorch 2.15.0 + torchvision 0.29.2 (default)** | [35-case check](benchmarks/m5-ultra-torch215-nov09.md) on ComfyUI v0.44.2: every build-gated route byte-exact against PyTorch's own path on 2.15, timings equal to 2.14.1 in a same-session A/B. [Nightly `fca60fe7`](benchmarks/m5-ultra-comfy-nightly-fca60fe7-nov09.md) with Kitchen 0.2.41: byte-identical to v0.44.2, timings in line after its guard repairs. [v0.47.1](benchmarks/m5-ultra-comfy0471-dec02.md) with Kitchen 0.2.42 (December 2): no output change from the core, 13 stock-reference cases equal stock. Bytes differ from 2.14.1 where 2.15 changed native ops (single-row linear, softmax, BF16/FP16 `addcmul`/`var`). |
-| M5 Ultra, PyTorch 2.14.1 + torchvision 0.29.1 (Python 3.10 default; reviewed) | Stock/optimized benchmarks use `v0.39.0-33-g1d2ea294`, Flux.3/preprocessing on v0.41.2 and MOSS on core `7a283320`. Latest [two-run regression](benchmarks/m5-ultra-comfy0442-nov08.md): ComfyUI v0.44.2, Kitchen 0.2.40, byte-identical to the [v0.43.2 timing run](benchmarks/m5-ultra-comfy0432-nov01.md); see their input and numerical scope. |
-| PyTorch 2.14.0 + torchvision 0.29.0 | Reviewed build retained by setup; earlier workflow evidence is linked in the reports. |
-| M5 Max | Tested in earlier optimization work. The latest regression and current performance table use M5 Ultra; the current release stack was not retested on a Max. |
-| Latest macOS / Metal 4.1 toolchain | Required for maximum native acceleration. Current benchmarks use macOS 27; install the matching Xcode/Metal tools as described above. |
-| M5 Pro / M6 and newer, non-Ultra | Portable and matrix-unit routes enabled by chip generation; not benchmarked; byte parity with stock is measured only on M5 Ultra, and only for the routes listed under the [numerics policy](#numerics-policy). |
-| M1–M4 / older macOS / other framework builds | Experimental. Portable Metal routes are attempted with existing fallbacks; TensorOps kernels stay off. Performance and parity are not established. |
-| Intel Mac / Windows / Linux | Automatic Apple runtime setup leaves these environments unchanged; Apple acceleration is not supported. |
+| **0.50.0 + 25** · [`507b5830`](https://github.com/Comfy-Org/ComfyUI/commit/507b58302b1a4c466d64be50aca5173c88c30da6) · Dec 31 | [Compatibility check](benchmarks/m5-ultra-comfy050-dec31.md) with Manager 4.7 and 4.8. All 16 pack and 12 MAGI-2 node definitions matched. The release check opened and exported all 60 retained visual graphs, including the 13 starters, in a clean instance. |
+| **0.50.0 + 18** · [`cf82f2ac`](https://github.com/Comfy-Org/ComfyUI/commit/cf82f2ac9899a04303c1b7cdbbfb17e5c74d0733) · Dec 29 | [Latest timed 35-case regression](benchmarks/m5-ultra-comfy0500-dec29.md) with Manager 4.7. All cases repeated their warm hashes. Median time was 2.1% longer than v0.49.1. |
+| [v0.49.1](benchmarks/m5-ultra-comfy0491-dec16.md) · [v0.48.2](benchmarks/m5-ultra-comfy0482-dec14.md) · [v0.47.1](benchmarks/m5-ultra-comfy0471-dec02.md) | Earlier regressions with PyTorch 2.15.0. New examples that use ComfyUI 0.50 nodes need the updated core. |
 
-Kernel availability depends on the selected compiler, headers, device and input
-geometry. A model loading successfully does not prove that its fast path ran.
+**Reproducing older seeds** · Seven of the 35 cases changed after ComfyUI
+updated Lanczos resizing. Start with `ASFP8_LANCZOS=pillow` to reproduce
+the earlier resize. The default keeps the new colors and fixes opaque alpha
+in LA and RGBA images. [Resize behavior](docs/numerics.md#lanczos-resizing)
+
+| Hardware or runtime | Scope |
+|---|---|
+| M5 Ultra, 80 GPU cores, 256 GiB, macOS 27.0.1 | Current test machine. PyTorch 2.15.0, torchvision 0.29.2, Kitchen 0.2.45 and frontend 1.62.4. |
+| M5 Max | Earlier tests. The December 31 checks ran on Ultra only. |
+| Other M5 and newer chips | Eligible kernels depend on the GPU and compiler. Ultra-specific tuning stays on Ultra. |
+| M1–M4 and older macOS | Experimental. Portable Metal routes can run. TensorOps paths stay off. |
+| PyTorch 2.14.1 / 0.29.1 or 2.14.0 / 0.29.0 | Reviewed pairs retained by setup. See the [earlier regression](benchmarks/m5-ultra-comfy0442-nov08.md) and [PyTorch comparison](benchmarks/m5-ultra-torch215-nov09.md). |
+| Intel Mac, Windows or Linux | Apple acceleration is unavailable. Automatic setup leaves these environments unchanged. |
+
+Check the startup log for disabled routes. A kernel can require a particular
+source revision, device, model shape or compiler even when the workflow loads.
+The [benchmark index](benchmarks/README.md) records older builds and measurement scope.
 
 ## Latest results — M5 Ultra (80 GPU cores)
 
+**[New local models on ComfyUI 0.50](benchmarks/m5-ultra-comfy050-models-dec29.md)** ·
+[Workflows and offline installer](integrations/m5_comfy050/README.md) ·
+[Checkpoint list](integrations/m5_comfy050/models.md)
+
+On an 81-frame shot, Wan ID-V2V took 385.75 seconds in vanilla ComfyUI,
+115.29 seconds with the pack and **74.42 seconds with Dense Metal**.
+Tatami produced five maps in 15.36 seconds with runtime adapters, versus
+52.58 seconds with stock merging. These modes can change pixels.
+The ImageSR stock-math option reproduced both single and tiled references.
+SDForcer ran through textured GLB export in 123.97 seconds on MPS with
+the new CPU geometry path.
+
+### Dense INT8 for high-resolution images
+
+In [2048 × 2048 sampling tests](benchmarks/m5-ultra-dense-default.md), switching
+**INT8 Metal Dense Attention** on reduced MOSS from 132.17 to 105.73 s,
+Ideogram 4 from 103.90 to 92.13 s and Krea 2 from 31.90 to 28.09 s.
+Both sides used this pack. The setting changed fine details in all three images.
+For a single model, use [Attention Backend](docs/int8-attention.md) with
+`dense_metal_auto` or `standard_apple`.
+
+### Spark Metal for MiniMax H3 · December 29, 2026
+
+The [pi-H3 comparison](docs/pi-h3.md#measured-performance) took **7m 17s** for
+a four-step 768p clip of about ten seconds with full attention and **5m 12s**
+with Spark 12.5%. The two-step preset protects both steps, so every call
+stays dense.
+
+**Experimental, off by default.** Try [the study workflow](workflows/h3_spark.json)
+or choose **Spark Metal · 12.5% experimental** in **H3 Acceleration · Simple**.
+Set cache and token reduction to **Off**. The M5 implementation targets
+standard text-to-video with audio. It can change both picture and sound.
+
+[Setup and limits](docs/h3-acceleration.md#spark-metal-for-standard-h3-video) ·
+[Timings and quality comparisons](benchmarks/m5-ultra-h3-spark-dec29.md) ·
+[API workflow](workflows/api/h3_spark.api.json)
+
+### MAGI-2 · December 31, 2026
+
+**Breakwater, 896 × 512, 10 seconds, 12.5 fps, seed 370** · The same INT4
+ConvRot checkpoint and Spark 12.5% ran on an M5 Ultra with 256 GiB.
+Each time covers one prompt through a native MP4 with stereo audio. Server
+startup and interpolation are excluded.
+
+| Workflow | Sampler | Prompt to MP4 | Peak process footprint |
+|---|---|---:|---:|
+| 28 | Euler, 16 steps | 9m 53.1s | 181.0 GiB |
+| 30 | UniPC2 LogSNR, 8 steps | **5m 04.5s** | 183.2 GiB |
+| 31 | UniPC2 Shifted, 8 steps | **4m 59.0s** | 181.7 GiB |
+
+Both eight-step runs took about half the time. LogSNR stayed closer to Euler
+on this shot by average frame similarity. The timing gap between the two
+eight-step runs is too small to rank the solvers from one run each. Changing
+the sampler can change motion and sound. [Timings and frame comparisons](integrations/magi2/UNIPC.md)
+
+The [separate installer](integrations/magi2/README.md#install-on-another-copy-of-comfyui)
+ships code, examples and a model inventory. The 247.2 GiB of MAGI-2 model
+files and the RIFE weights are external. The measured cache settings target a
+256 GiB Mac. A smaller cache can increase SSD reads. Lower-memory Macs have
+no verified minimum here.
+
+**Canyon, 65 frames, 16 steps** · The Mac wrapper supplies the vanilla reference with optional MAGI-2
+accelerators off. These timings cover one fresh prompt through native MP4
+export at 12.5 fps, seed 42, 16 steps, PyTorch 2.15.0 and ComfyUI `cf82f2ac`.
+The exact run matched every recorded sampler state and both media streams.
+INT8 can change both picture and sound.
+
+| Workflow · 65 frames | Before (vanilla Mac) | After (optimized) | Speedup |
+|---|---:|---:|---:|
+| 896 × 512 · BF16, full attention | 728.94 s | **567.08 s** | **1.29×** |
+| 896 × 512 · INT8, 50% spatial | 728.94 s | **363.61 s** | **2.00×** |
+| 896 × 512 · INT8, 12.5% spatial | 728.94 s | **330.88 s** | **2.20×** |
+| 640 × 352 · INT8, dense | 354.47 s | **235.42 s** | **1.51×** |
+
+[All timings, controls and cache settings](benchmarks/m5-ultra-magi2-dec29.md) ·
+[Spark at 896 × 512](integrations/magi2/SPARK.md) ·
+[Install and pick a workflow](integrations/magi2/README.md) ·
+[Timing CSV](integrations/magi2/results/comparisons.csv)
+
+### Other models
+
+The historical stock/optimized pairs below use [core `1d2ea294`](https://github.com/Comfy-Org/ComfyUI/commit/1d2ea2948d33dfda4d7cfe58c6d234968aa62cf8),
+with FLUX.3 on v0.41.2 and MOSS on `7a283320`. See the
+[December 29 regression](benchmarks/m5-ultra-comfy0500-dec29.md) for newer warm measurements.
+
 **Table updated 2026-11-01 · 256 GB unified memory · macOS 27.0 · PyTorch 2.14.1** (PyTorch 2.15.0 matches these timings; YuE2 is about 7% faster)
 
-**Latest changes.** The Fibo and MOSS rows in the table below are measured with these changes; the other figures are incremental comparisons:
+**Changes behind this table.** The Fibo and MOSS rows in the table below are measured with these changes; the other figures are incremental comparisons:
 
 - **Pixal3D / Trellis 2 image-to-3D (nightly `fca60fe7`+, new):** the
   multi-view workflow crashed on MPS in stock ComfyUI and now completes in
@@ -333,24 +348,25 @@ geometry. A model loading successfully does not prove that its fast path ran.
   Kitchen-style numerics, available for H3 and other long-sequence models. The
   MiniMax H3 864×480 15-second clip takes **799.65 → 588.57 s (1.36×)** with
   every call quantized, or **662.04 s** with steps and layers protected. It
-  changes outputs and is never a default.
+  changes outputs and is off by default.
   [Report](benchmarks/m5-ultra-int8-attention.md) · [Controls](docs/int8-attention.md)
 - **Krea2 INT8:** an exact paired gate/up FFN, about 1% faster.
 
 ### Complete performance table
 
 **Stock and optimized columns are matched measurements from the linked benchmark
-reports.** Earlier optimized implementations are never used as stock baselines. The last column shows the latest tested core's warm second run. Speedups use the paired benchmark columns,
-not a comparison across different ComfyUI versions.
+reports.** Earlier optimized implementations are never used as stock baselines. The last column records the November 1 warm run.
+See the [December 29 speed check](benchmarks/m5-ultra-comfy0500-dec29.md) for
+current timings. Speedups below use each report's paired measurements.
 
 - Established model pairs: `v0.39.0-33-g1d2ea294`, including later kernel follow-ups.
 - Flux.3 and preprocessing pairs: **v0.41.2 / Kitchen 0.2.37**.
 - MOSS and Fibo 2.0 pairs: measured 2026-10-23 on **core `7a283320` (`v0.42.0-19`) / Kitchen 0.2.39**.
-- Latest regression (last column): **ComfyUI v0.43.2 / Kitchen 0.2.40**, 2026-11-01. ComfyUI v0.44.2 (2026-11-08) reproduces these bytes, with timings in line. All use **PyTorch 2.14.1**. On PyTorch 2.15.0 (2026-11-09), timings are equal and each route is exact against 2.15's own path; output bytes differ from 2.14.1 where 2.15 changed native ops. Nightly `fca60fe7` (2026-11-09) reproduces the 2.15 bytes and timings. v0.47.1 (2026-12-02, Kitchen 0.2.42) changes no output; since the November 9 stock-parity fix, Flux.2 and LTX run about 3–5% slower than this column and equal stock's bytes.
+- The last column uses **ComfyUI v0.43.2 / Kitchen 0.2.40**, 2026-11-01. ComfyUI v0.44.2 (2026-11-08) reproduces these bytes, with timings in line. All use **PyTorch 2.14.1**. On PyTorch 2.15.0 (2026-11-09), timings are equal and each route is exact against 2.15's own path; output bytes differ from 2.14.1 where 2.15 changed native ops. Nightly `fca60fe7` (2026-11-09) reproduces the 2.15 bytes and timings. v0.47.1 (2026-12-02, Kitchen 0.2.42) changes no output; since the November 9 stock-parity fix, Flux.2 and LTX run about 3–5% slower than this column and equal stock's bytes.
 
 <!-- Canonical current benchmark table: update the date, measurements and linked report together after validated runs. -->
 
-| Workflow | Before (stock) | After (optimized) | Speedup | Latest core check |
+| Workflow | Before (stock) | After (optimized) | Speedup | Nov 1 core check |
 |---|---:|---:|---:|---:|
 | SDXL, 896×1152 / 12 steps | 2.61 s | **2.40 s** | **1.09×** | 2.53 s |
 | Z-Image Turbo, 1024×1024 / 8 steps | 7.86 s | **3.44 s** | **2.28×** | 3.53 s |
@@ -401,15 +417,15 @@ confirmation returned to the preceding timing range. The October 23 (35.24 s) an
 November 1 (34.43 s) regressions matched that confirmation.
 
 ² Wan retains current upstream quantized-linear semantics; output bytes differ
-from v0.41.2. The timing comparison crosses that core change. The latest regression
+from v0.41.2. The timing comparison crosses that core change. The November 1 regression
 ran only the four-step workflow (30.80 → 30.45 s, byte-identical). The 20-step
 value applies the same −1.1% to its October 23 value and was not re-measured.
 
-³ SeedVR uses new synthetic media at the same dimensions. Its latest timings
+³ SeedVR uses new synthetic media at the same dimensions. Its November timings
 validate execution and bounded memory, rather than input-matched regression.
 The SeedVR 25-frame screen was not rerun.
 
-⁴ MOSS SFT 1248² / 50 steps was not part of the latest regression. Stock MOSS
+⁴ MOSS SFT 1248² / 50 steps was not part of the November 1 regression. Stock MOSS
 1248² values are one run each; the other stock/optimized pairs are two-run means.
 
 ⁵ From ComfyUI v0.43 the Flux.2 VAE runs in FP16 on MPS (upstream `d07dff45`;
@@ -452,7 +468,7 @@ loading and video/file IO. Stock baselines omit this pack; Qwen retains its mini
 compatibility shim and SeedVR retains scheduling-only memory protection.
 Optional H3 acceleration modes are off in the main table.
 
-The latest regression is a single warm observation per case, not a replacement
+The November 1 regression is a single warm observation per case, not a replacement
 for repeated benchmark averages. **LTX, Flux.3 and Wan differ from
 v0.41.2 after the upstream linear-dispatch change**; these compatibility repairs
 preserve updated-core outputs. All final cases repeat their own captured bytes,
@@ -461,7 +477,7 @@ outside the Flux.2 VAE (⁵). The November 8 pass on v0.44.2 matches November 1 
 every compared tensor.
 H3's SOL Metal fast preset (112.42 s) and Dense Metal balanced preset
 (129.32 s) were also checked; they are opt-in and not in the main table.
-The [latest timing report](benchmarks/m5-ultra-comfy0432-nov01.md)
+The [November 1 timing report](benchmarks/m5-ultra-comfy0432-nov01.md)
 includes previous-version timings, the four guard repairs and numerical scope.
 [November 8 regression (v0.44.2)](benchmarks/m5-ultra-comfy0442-nov08.md) ·
 [October 23 regression](benchmarks/m5-ultra-comfy042-nightly-oct23.md) ·
@@ -473,7 +489,7 @@ includes previous-version timings, the four guard repairs and numerical scope.
 ### Model notes and additional measurements
 
 - **MOSS:** the rows include the October 23 exact route, which is byte-identical
-  to the preceding pack (see Latest changes). The complete pack is not
+  to the preceding pack (see the notes above). The complete pack is not
   stock-byte-identical; a separate MOSS-only configuration passed stock-byte
   comparisons.
 
@@ -589,6 +605,7 @@ they do not undo numerical changes already introduced by that path.
 |---|---|
 | Exact kernel/scheduling refinements | Preserve their documented reference bytes, including intermediate rounding where required. |
 | Other default native routes | Some use altered quantization or rounding, such as H3 W8A8 SwiGLU and reassociated ConvRot; the entire pack is not bit-exact to stock. |
+| Lanczos resize on `cf82f2ac` | The default corrects opaque alpha that would export as 254. `ASFP8_LANCZOS=native` keeps every core value. `pillow` restores the earlier 8-bit resize for the process. |
 | H3 cache, sparse/dense INT8 attention and token reduction | Explicit workflow approximations. They can alter detail, composition, motion and temporal stability. |
 | Relaxed H3 kernel/VAE flags | Experimental, independently selectable and off by default. |
 
@@ -606,8 +623,8 @@ The modules in the right column are accumulation-order or quantization changes.
 Over a full workflow they give a different but comparable output: 40 dB PSNR
 for the LTX VAE convolution, 25–27 dB for Wan's VAE, whose encoded image
 conditions the sampler. Disable a module to get ComfyUI's bytes for that stage.
-The six DiT families in the left column moved there with the November 9 fix
-above. Details:
+The [November 9 fix](benchmarks/m5-ultra-comfy-nightly-fca60fe7-nov09.md)
+restored parity in the six DiT families listed in the left column. See the
 [exactness audit](benchmarks/m5-ultra-comfy-nightly-fca60fe7-nov09.md#exactness-audit-against-stock).
 
 For a quality comparison, keep prompt, seed, model, dimensions, sampler and step
@@ -617,12 +634,19 @@ video. A small tensor error alone does not establish equivalent quality.
 
 ## Workflow nodes
 
+The [optional MAGI-2 workflows](integrations/magi2/README.md) include native
+BF16, accelerated BF16, dense and spatial INT8, [Spark attention](integrations/magi2/SPARK.md), temporal grouping, repeated
+prompts, preview reuse and RIFE 2×. They load from **Workflows → 00 MAGI-2**
+after installing the companion. All switches apply to their own graph.
+
 Standard model workflows receive startup patches automatically. Additional nodes
 are for controls or new functions:
 
 | Node | Purpose |
 |---|---|
-| H3 Acceleration · Simple | Combine one cache preset, one attention preset and optional token reduction. SOL/dense quantized reference approximation is a separate default-off switch. Placement defaults to MotionCache balanced; set all three selectors to Off for pass-through. |
+| Wan Acceleration · Simple | Follow the ComfyUI setting, keep standard Apple attention or request dense INT8 for this model. |
+| Tatami Acceleration · Simple | Choose runtime or merged adapters for all five maps. Advanced options override individual maps. |
+| H3 Acceleration · Simple | Choose one cache including Forecast, an attention recipe including Spark, optional token reduction and the adapter mode for downstream H3 LoRA stacks. |
 | H3 Apple Silicon Acceleration | Advanced settings for the same runtime. MotionCache and Spectrum implementations are bundled. |
 | H3 LoRA (Apple Silicon) | Ordered adapter list, including Turbo, with enable/weight/validation per entry. |
 | Attention Backend (Apple Silicon) | Select attention on the connected model, including the opt-in approximate `dense_metal` and `dense_metal_v2` for long video sequences. |
@@ -692,6 +716,9 @@ choose an endpoint you trust. [All environment variables](docs/settings.md).
 
 ## Environment variables
 
+See the [SDForcer and packed text settings](integrations/m5_comfy050/README.md#precision-and-compatibility)
+for the optional CPU ray routine, W3 and the low-memory 16-row verifier.
+
 Most workflows need none. The main controls are `ASFP8_NATIVE=0` (automatic native
 groups), `ASFP8_SETUP_KEEP_TORCH=1` (installer opt-out) and `ASFP8_AUTOFIX=0`
 (prerequisite helper). Per-model switches and experimental modes are documented
@@ -707,8 +734,6 @@ bounded sampling caches.
 
 - [Benchmark index and historical experiments](benchmarks/README.md)
 - [Kernel/compatibility implementation](docs/kernel-reference.md)
-- [YuE2 Mothersuperior workflow](docs/yue2-mothersuperior.md)
-- [Separate YuE2 hum-to-song workflow](docs/yue2-hum-to-song.md) — requires FS Audio Suite.
 - [RefMod compatibility](docs/h3-refmod-compatibility.md)
 - [Attribution audit](docs/release-attribution.md) and [privacy audit](docs/privacy-audit.md)
 - [Release-candidate changes and validation](CHANGELOG.md)
@@ -720,7 +745,11 @@ with adapted/reference work from **Cider/Mininglamp**, **CCV/Liu Liu**, **PyTorc
 **MLX/Apple**, **ComfyUI/Comfy Org**, **Comfy Kitchen/Kijai**, **SeedVR/ByteDance**,
 **MotionCache/starsFriday**, **Spectrum/xmarre**, **h3.c/Salvatore Sanfilippo**,
 **Sol-Attn/NVIDIA**, **LBH-123-AI's H3 upscaler**, **MLX-DLSS/MLX Swift** and
-**DLSSMac/Mappsnet7**. Additional sparse/cache research references are credited too.
+**DLSSMac/Mappsnet7**. The December update draws on
+[piFlow by Hansheng Chen](https://github.com/Lakonik/ComfyUI-piFlow),
+[Spark-H3](THIRD_PARTY_NOTICES.md#spark-metal-for-minimax-h3),
+[mesmerlord's MAGI-2 wrapper](https://github.com/mesmerlord/ComfyUI-MAGI2Wrapper)
+and [alisson-anjos's UniPC2 implementation](integrations/magi2/UNIPC.md#implementation-and-tests).
 
 [Full author/project credits](docs/credits.md) ·
 [Source inventory and required notices](THIRD_PARTY_NOTICES.md).
@@ -731,7 +760,11 @@ with adapted/reference work from **Cider/Mininglamp**, **CCV/Liu Liu**, **PyTorc
 
 ## License
 
-The combined distribution, including bundled Spectrum, uses
+The Apple Silicon pack, including bundled Spectrum, uses
 [GPL-3.0](LICENSE). Spectrum retains its GPL-3.0-or-later terms; original project code retains its
 [MIT notices](third_party/original-FP8-MIT.txt). See [third-party attribution](THIRD_PARTY_NOTICES.md)
 for the licenses and provenance of bundled components.
+
+The separate [MAGI-2 companion](integrations/magi2/README.md) carries the
+[MAGI agreement](integrations/magi2/LICENSE), [notices](integrations/magi2/NOTICE)
+and [modification record](integrations/magi2/MODIFIED.md).

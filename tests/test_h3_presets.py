@@ -7,7 +7,7 @@ from _patches import minimax_h3_unified as unified
 def test_small_schema_and_default():
     schema = presets.AppleSiliconH3QuickAcceleration.INPUT_TYPES()
     assert list(schema['required']) == ['model', 'cache', 'sparse', 'tokens']
-    assert list(schema['optional']) == ['log_activity', 'approximate_references']
+    assert list(schema['optional']) == ['log_activity', 'approximate_references', 'adapter_mode']
     assert not schema['optional']['log_activity'][1]['default']
     settings = presets.resolve_presets('MotionCache · balanced', presets.OFF, presets.OFF)
     assert settings['cache_mode'] == 'motion_cache'
@@ -27,7 +27,7 @@ def test_off_returns_original_model(monkeypatch):
 def test_every_combination_resolves_and_does_not_mutate_recipes(cache, sparse, tokens):
     cfg = presets.resolve_presets(cache, sparse, tokens, False)
     assert cfg['cache_mode'] in unified.CACHE_MODES
-    assert cfg['sparse_attention'] == (sparse != 'Off')
+    assert cfg['sparse_attention'] == (sparse not in ('Off', presets.FOLLOW))
     assert cfg['token_reduction'] == (tokens != 'Off')
     assert not cfg['cache_verbose'] and not cfg['sparse_verbose'] and not cfg['token_verbose']
     cfg['sparse_dense_layers'] = 'changed'

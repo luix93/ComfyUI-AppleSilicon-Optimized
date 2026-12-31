@@ -74,7 +74,7 @@ def module():
         print(f"[wan_ext] cpp_extension unavailable: {e!r}")
         return None
 
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.path.dirname(os.path.realpath(__file__))
     src = os.path.join(here, "wan_kernels.mm")
     build_dir = os.path.join(_NOSPACE_ROOT, "wan_ext")
     os.makedirs(build_dir, exist_ok=True)

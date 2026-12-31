@@ -5,6 +5,7 @@
     {
       "id": 1,
       "type": "LoadImage",
+      "title": "Choose your image",
       "pos": [
         30,
         120
@@ -37,7 +38,7 @@
         "Node name for S&R": "LoadImage"
       },
       "widgets_values": [
-        "applesilicon-nr-demo-1024.png",
+        "your-image.png",
         "image"
       ]
     },

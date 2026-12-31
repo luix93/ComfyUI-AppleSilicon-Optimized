@@ -15,7 +15,7 @@ from . import minimax_h3_structure
 from . import minimax_h3cache
 from . import minimax_h3_sparse
 
-SPARSE_BACKENDS = ["bf16", "int8", "dense_int8", "dense_floatpv", "int8_hybrid", "vsa_metal", "dense_int8_v2", "dense_int8_v3"]
+SPARSE_BACKENDS = ["bf16", "int8", "dense_int8", "dense_floatpv", "int8_hybrid", "vsa_metal", "dense_int8_v2", "dense_int8_v3", "spark"]
 # Removed backends; saved workflows that select one run SOL INT8 instead.
 REMOVED_BACKENDS = ("veda_metal", "veda_mlx")
 
@@ -116,8 +116,20 @@ def apply_h3_acceleration(
     vsa_keep_percent: float = 10.,
     vsa_reference_keep_percent: float = 10.,
     vsa_head_chunk: int = 4,
+    inherit_attention: bool = False,
+    forecast_cache: bool = False,
 ):
     """Attach the selected H3 mechanisms in their supported composition order."""
+    from .attn_router_mps import AUTO_INT8_KEY
+    options = getattr(model, "model_options", {}).get("transformer_options", {})
+    if options.get(AUTO_INT8_KEY) and (not inherit_attention or sparse_attention):
+        # Off, protected layers, and declined calls all keep their original arithmetic.
+        model = model.clone()
+        model.model_options["transformer_options"][AUTO_INT8_KEY] = False
+    if forecast_cache or cache_mode != DISABLED:
+        if "forecast_cache" in options or (forecast_cache and (cache_mode != DISABLED or any(
+                k in options for k in ("easycache", "asfp8_h3cache", "minimax_h3_motioncache", "spectrum_h3_binding")))):
+            raise ValueError("Use only one temporal cache. Remove Forecast Cache or set Temporal cache to Off.")
     if sparse_backend in REMOVED_BACKENDS:
         # Veda was removed; workflows saved with it run SOL INT8 instead.
         logging.warning("[AppleSilicon-Optimized/H3] sparse backend %r was removed; using SOL INT8.", sparse_backend)
@@ -126,8 +138,10 @@ def apply_h3_acceleration(
         raise ValueError(f"unsupported H3 cache mode: {cache_mode!r}")
     if sparse_mode not in SPARSE_MODES:
         raise ValueError(f"unsupported H3 sparse mode: {sparse_mode!r}")
+    if sparse_attention and sparse_backend == "spark" and (cache_mode != DISABLED or token_reduction or forecast_cache or "forecast_cache" in options):
+        raise ValueError("For H3 Spark Metal set Temporal cache and Token reduction to Off")
     if sparse_attention and sparse_backend == "vsa_metal":
-        if cache_mode != DISABLED or token_reduction:
+        if cache_mode != DISABLED or token_reduction or forecast_cache or "forecast_cache" in options:
             raise ValueError("FastH3 Metal VSA: set Temporal cache and Token reduction to Off")
         from .minimax_h3_vsa import apply_vsa
         return apply_vsa(model, tile_size=int(vsa_tile_size), keep_percent=float(vsa_keep_percent),
@@ -139,7 +153,14 @@ def apply_h3_acceleration(
     # One temporal predictor, followed by optional per-evaluation mechanisms.
     # Register it first so skipped calls never enter the token/sparse wrappers.
     patched = model
-    if cache_mode == MOTION_CACHE_MODE:
+    if forecast_cache:
+        try:
+            from comfy_extras.nodes_easycache import ForecastCacheNode
+        except ImportError as exc:
+            raise ValueError("Forecast Cache requires a ComfyUI version with the Forecast Cache node.") from exc
+        patched = ForecastCacheNode.execute(patched, reuse_threshold=0.20, start_percent=0.15,
+                                            end_percent=0.90, max_skip=2).result[0]
+    elif cache_mode == MOTION_CACHE_MODE:
         patched = apply_motion_cache_preset(
             patched, cache_verbose, motion_reuse_threshold, motion_strength,
             motion_warmup_steps, motion_max_consecutive_skips,
@@ -189,7 +210,7 @@ def apply_h3_acceleration(
             dense_layers=sparse_dense_layers,
             window_mode=sparse_window_mode,
             memory_budget_gib=float(sparse_memory_budget_gib),
-            topk_ratio=float(sparse_topk_ratio) if sparse_backend in ("int8", "int8_hybrid") else 0.0,
+            topk_ratio=float(sparse_topk_ratio) if sparse_backend in ("int8", "int8_hybrid", "spark") else 0.0,
             approximate_references=bool(sparse_approximate_references) and sparse_backend in ("int8", "int8_hybrid", *minimax_h3_sparse.DENSE_QUANT_BACKENDS),
         )
 
@@ -280,7 +301,7 @@ class AppleSiliconH3Acceleration:
             # Appended for compatibility with existing saved widget positions.
             "sparse_backend": (SPARSE_BACKENDS, {
                 "default": "bf16",
-                "tooltip": "BF16/INT8 select SOL. Dense INT8 keeps every token but quantizes QK/PV. Dense floating PV quantizes QK only, retaining BF16 PV with FP32 accumulation. Dense INT8 v2 keeps every token with the general INT8 kernel: 255-level probabilities, per-channel V scales and INT32 accumulation, measured closer to exact than Dense INT8 at equal speed. Dense INT8 v3 adds Kitchen-style numerics (Q/K rotation, per-tile probabilities): about 2.4x lower error than v2 on long clips for ~8% more attention time. SOL hybrid uses dense INT8 in protected layers inside its sampling window; protected steps stay exact. Each method approximates attention; choose one.",
+                "tooltip": "Spark is experimental M5 INT8 for standard H3 text-to-video with audio. It groups video keys and uses weighted summaries for skipped tiles. Disable cache and token reduction. BF16/INT8 select SOL. Dense INT8 keeps every token but quantizes QK/PV. Dense floating PV quantizes QK only, retaining BF16 PV with FP32 accumulation. Dense INT8 v2 keeps every token with the general INT8 kernel: 255-level probabilities, per-channel V scales and INT32 accumulation, measured closer to exact than Dense INT8 at equal speed. Dense INT8 v3 adds Kitchen-style numerics (Q/K rotation, per-tile probabilities): about 2.4x lower error than v2 on long clips for ~8% more attention time. SOL hybrid uses dense INT8 in protected layers inside its sampling window; protected steps stay exact. Each method approximates attention; choose one.",
             }),
             "sparse_dense_layers": ("STRING", {
                 "default": "",
@@ -299,10 +320,10 @@ class AppleSiliconH3Acceleration:
             "spectrum_blend_weight": ("FLOAT", {"default": 0.5, "min": 0.0, "max": 1.0, "step": 0.01}),
             "sparse_memory_budget_gib": ("FLOAT", {
                 "default": 0.0, "min": 0.0, "max": 4096.0, "step": 1.0,
-                "tooltip": "SOL temporary-memory ceiling, not preallocated. 0 = Auto: up to 12.5% of RAM (32 GiB on a 256 GiB Mac), limited by free-memory headroom. Positive values set a manual GiB ceiling. Memory limits do not change attention math.",
+                "tooltip": "SOL and Spark temporary-memory ceiling, not preallocated. 0 = Auto: up to 12.5% of RAM (32 GiB on a 256 GiB Mac), limited by free-memory headroom. Positive values set a manual GiB ceiling. Memory limits do not change attention math.",
             }),
-            "sparse_topk_ratio": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 0.9, "step": 0.01,
-                "tooltip": "INT8 SOL only. 0 keeps existing tau routing. Otherwise tau is ignored and this fraction of video blocks is selected, plus global/local protection and pooled tail. Top-k supports up to 262,144 packed tokens (Metal sort shared-memory limit)."}),
+            "sparse_topk_ratio": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 0.9, "step": 0.005,
+                "tooltip": "Spark uses the fraction of complete video tiles, rounded up. 0 selects 20%. For INT8 SOL, 0 keeps existing tau routing. Otherwise tau is ignored and this fraction of video blocks is selected, plus global/local protection and pooled tail. Top-k supports up to 262,144 packed tokens (Metal sort shared-memory limit)."}),
             "token_start_percent": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 1.0, "step": 0.05,
                 "tooltip": "Fraction of sampler steps to protect at the start. 0 preserves the original token recipes. Protection rounds outward on short schedules."}),
             "token_end_percent": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.05,

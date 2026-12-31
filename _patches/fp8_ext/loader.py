@@ -76,7 +76,7 @@ def module():
         print(f"[fp8_ext] cpp_extension unavailable: {e!r}")
         return None
 
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.path.dirname(os.path.realpath(__file__))
     src = os.path.join(here, "fp8_matmul2d.mm")
     build_dir = os.path.join(_NOSPACE_ROOT, "ext")
     os.makedirs(build_dir, exist_ok=True)

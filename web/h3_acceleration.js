@@ -11,6 +11,8 @@ const SOL = { sparse_attention: true, sparse_mode: "corrected", sparse_backend: 
     sparse_topk_ratio: 0, sparse_tau: 1.3, sparse_start_percent: 0.20, sparse_end_percent: 0.90,
     sparse_dense_leading_blocks: 2, sparse_min_sequence_tokens: 8192,
     sparse_dense_layers: "0,1,33,34,35", sparse_window_mode: "step_fraction" };
+const SPARK = { ...OFF, ...SOL, sparse_backend: "spark", sparse_min_sequence_tokens: 12288,
+    sparse_approximate_references: false };
 const VSA = { ...OFF, sparse_attention: true, sparse_backend: "vsa_metal",
     sparse_start_percent: 0, sparse_end_percent: 1, sparse_dense_leading_blocks: 0,
     sparse_dense_layers: "", sparse_min_sequence_tokens: 12288,
@@ -31,6 +33,12 @@ export const PRESETS = [
         lines: ["Fast residual reuse; composition can change.", "Window 0.15–0.95 · at most 2 consecutive skips.", "Built in · no extra node package."] },
     { label: "SOL Metal · fast", settings: { ...OFF, ...SOL },
         lines: ["INT8 sparse video attention · tau 1.3.", "At 20 steps: first 4 / last 2 stay dense.", "Protected layers 0, 1, 33, 34, 35 · built in."] },
+    { label: "Spark Metal · 12.5% experimental", settings: { ...SPARK, sparse_topk_ratio: 0.125 },
+        lines: ["Standard H3 text-to-video with audio · M5 only.", "Keep 12.5% of regrouped video tiles and summarize the rest.", "Exact prefix queries. Motion and audio can change."] },
+    { label: "Spark Metal · 20% experimental", settings: { ...SPARK, sparse_topk_ratio: 0.2 },
+        lines: ["Standard H3 text-to-video with audio · M5 only.", "Keep 20% of regrouped video tiles and summarize the rest.", "Exact prefix queries. Motion and audio can change."] },
+    { label: "Spark Metal · 10% experimental", settings: { ...SPARK, sparse_topk_ratio: 0.1 },
+        lines: ["Standard H3 text-to-video with audio · M5 only.", "Keep 10% of regrouped video tiles and summarize the rest.", "Exact prefix queries. Motion and audio can change."] },
     { label: "Dense Metal · protected", settings: { ...OFF, ...SOL, sparse_backend: "dense_int8_v3" },
         lines: ["All keys retained; Kitchen-style INT8 numerics (rotation, per-tile P).", "At 20 steps: first 4 / last 2 and protected layers stay exact.", "Lowest INT8 error measured · ~8% slower attention than v2 · M5 only."] },
     { label: "Dense Metal · balanced", settings: { ...OFF, ...SOL, sparse_backend: "dense_int8_v3",

@@ -1,0 +1,142 @@
+{
+  "checked": true,
+  "software": "ComfyUI 0.50.0 / PyTorch 2.15.0 / Apple M5 Ultra",
+  "promptSHA256": "b3093229353956f9e7bd4db9f512c6f2d43e1a7cec4d5b7e525d55dadddac16e",
+  "settings": {
+    "width": 896,
+    "height": 512,
+    "seconds": 10,
+    "fps": 12.5,
+    "steps": 16,
+    "seed": 370,
+    "model": [
+      "2",
+      0
+    ],
+    "text": [
+      "3",
+      0
+    ]
+  },
+  "media": [
+    {
+      "tag": "bf16",
+      "seconds": 1410.217,
+      "rifeSeconds": 3.204,
+      "requestedChunk": 2048,
+      "plannedChunk": 2048,
+      "peakGiB": 177.8101,
+      "swapoutGiB": 0.0,
+      "cacheGiB": 149.53,
+      "selectedTilesPerQueryTileAndHead": 896,
+      "fullResolutionPairPercent": 100,
+      "waitS": 5.19,
+      "cut_s": 9.68,
+      "audioPCM_SHA256": "79e188af99471ea721934a7f2228a047ad85c95aac88ce9f2ea062ff1ef2cd61",
+      "rawSHA256": "bc67206792730735aee8ae728fb77a88f0847c6cdc31861ad93ef9434aa76836",
+      "rifeSHA256": "47592ec2c71e6a1896f0eddce3a379fe26e23554b9e3acaea1158bfbb353aa48",
+      "rawGraphSHA256": "e377d95204c11ebc41d164eb0193095761af07fe2b5c27cab22b940555f96788",
+      "rgbSamples": 516096000
+    },
+    {
+      "tag": "dense",
+      "seconds": 975.944,
+      "rifeSeconds": 3.177,
+      "requestedChunk": 8192,
+      "plannedChunk": 2048,
+      "peakGiB": 179.5559,
+      "swapoutGiB": 0.0,
+      "cacheGiB": 149.53,
+      "selectedTilesPerQueryTileAndHead": 896,
+      "fullResolutionPairPercent": 100,
+      "waitS": 5.04,
+      "cut_s": 9.68,
+      "audioPCM_SHA256": "b68f29b6e7e602102b452b88494b0b7a75e16e75f4ed66333f592974a4dd1490",
+      "rawSHA256": "0e727c8752ed1329d6cafa6607f35e68eb70b679841737a64c14643798ee150a",
+      "rifeSHA256": "e6b78ca8da081f85d130902e56a13b506fd893d4e62715e51ecae437b0ad1069",
+      "rawGraphSHA256": "bfc231c1be0aabb458e718ed504437b0d363655e6bdd2313a1c805d729b4b330",
+      "rgbSamples": 516096000
+    },
+    {
+      "tag": "spatial50",
+      "seconds": 813.098,
+      "rifeSeconds": 3.201,
+      "requestedChunk": 8192,
+      "plannedChunk": 2048,
+      "peakGiB": 180.9466,
+      "swapoutGiB": 0.0,
+      "cacheGiB": 149.53,
+      "selectedTilesPerQueryTileAndHead": 448,
+      "fullResolutionPairPercent": 56.5874,
+      "waitS": 5.28,
+      "cut_s": 9.68,
+      "audioPCM_SHA256": "ca888ac8c86aa825a1c770fbc196e24f4b0094ec65cdb8714264b2f3e7720b21",
+      "rawSHA256": "c7f9b430ebf55d7898fd9746e7e9acc6606f08fa5eb5f6f83e7a351f186be06b",
+      "rifeSHA256": "99ce165ad5ba53b2dba5aa0471720155ec656c198a5b3996ee0edcd89d517ae8",
+      "rawGraphSHA256": "6b6301e607dd3a0de43795812824775e4eef918ce5caa9a9728d174be7899b0f",
+      "rgbSamples": 516096000
+    },
+    {
+      "tag": "fast",
+      "seconds": 632.634,
+      "rifeSeconds": 3.688,
+      "requestedChunk": 8192,
+      "plannedChunk": 2048,
+      "peakGiB": 180.806,
+      "swapoutGiB": 0.0,
+      "cacheGiB": 149.53,
+      "selectedTilesPerQueryTileAndHead": 112,
+      "fullResolutionPairPercent": 24.028,
+      "waitS": 11.82,
+      "cut_s": 9.68,
+      "audioPCM_SHA256": "72a74bbb2dd9028045b01ccdf41be52325567a1c02b8d56f3af52e87ef862deb",
+      "rawSHA256": "3b30060cee02c5665f56ffd01a765abcca355f30adaa4e22a32a8e3a231c449b",
+      "rifeSHA256": "5e93b3b3d8ba75041b512c2f4ebbe1a6f677545db7bfdac9b8c53a44c464aeb7",
+      "rawGraphSHA256": "a72f4dd5cda867aedcbe555adbaaa0e99a82be9c85bd480ec6e58bdab0e29f12",
+      "rgbSamples": 516096000
+    }
+  ],
+  "pairDeltas": {
+    "dense": {
+      "bf16": {
+        "elapsedDifference": 434.273,
+        "relativeTimeReductionPct": -44.498,
+        "meanAbsY": 7.60405,
+        "ssimY": 0.861998
+      },
+      "spatial50": {
+        "elapsedDifference": -162.846,
+        "relativeTimeReductionPct": 16.686,
+        "meanAbsY": 9.99281,
+        "ssimY": 0.82366
+      },
+      "fast": {
+        "elapsedDifference": -343.31,
+        "relativeTimeReductionPct": 35.177,
+        "meanAbsY": 20.59495,
+        "ssimY": 0.722546
+      }
+    },
+    "bf16": {
+      "dense": {
+        "elapsedDifference": -434.273,
+        "relativeTimeReductionPct": 30.795,
+        "meanAbsY": 7.60405,
+        "ssimY": 0.861998
+      },
+      "spatial50": {
+        "elapsedDifference": -597.119,
+        "relativeTimeReductionPct": 42.342,
+        "meanAbsY": 9.1698,
+        "ssimY": 0.830844
+      },
+      "fast": {
+        "elapsedDifference": -777.583,
+        "relativeTimeReductionPct": 55.139,
+        "meanAbsY": 20.36127,
+        "ssimY": 0.723324
+      }
+    }
+  },
+  "checksums_serve_as_provenance": true
+}

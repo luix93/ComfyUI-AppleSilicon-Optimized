@@ -287,8 +287,8 @@ hybrid offers a small additional gain over Fast, not another 30–40% improvemen
 Conservative remains the closest visual match in this study; Fast is the
 practical speed/fidelity starting point, especially after the prior Wide report.
 
-The [480p workflow](../workflows/h3_attention_quality_480.api.json) and
-[1 MP workflow](../workflows/h3_attention_quality_1mp.api.json) preserve the
+The [480p workflow](../workflows/api/h3_attention_quality_480.api.json) and
+[1 MP workflow](../workflows/api/h3_attention_quality_1mp.api.json) preserve the
 prompt, seed, frame count, steps and sampler. Both start with cache/attention/
 tokens Off; select only the attention recipe being assessed. They use the
 public INT8 H3 checkpoint and original FP16 video/FP32 audio VAEs. Complete

@@ -156,6 +156,12 @@ kernel void delta_decode(device float* state,              // [Hv, 128, 128]
     if (v < 2 && h == hk * groups) sumsq_buf[((parity * SM + row) * Hk + hk) * 2u + v] = v == 0 ? sq : sk;
   }
 
+  // A wider verify can select a different MPS reduction tree. Return the
+  // rounded head values so PyTorch can finish the norm and gate in that case.
+  if (S > 8) {
+    for (uint r = 0; r < S; r++) out[(r * Hv + h) * 128u + v] = rte(o[r]);
+    return;
+  }
   // RMS norm over the head's 128 outputs (fp32, one rounding) times a BF16 silu gate
   for (uint r = 0; r < S; r++) rows[r * 128u + v] = float(rte(o[r]));
   threadgroup_barrier(mem_flags::mem_threadgroup);

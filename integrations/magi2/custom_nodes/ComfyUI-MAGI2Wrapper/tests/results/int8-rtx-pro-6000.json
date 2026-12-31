@@ -1,0 +1,487 @@
+{
+  "backend_revision": "175c5fbe1e74c8d2f868ca0603acc128a97ec040",
+  "status": {
+    "tests": {
+      "exit_code": 0,
+      "elapsed_s": 24
+    },
+    "parity": {
+      "exit_code": 0,
+      "elapsed_s": 3
+    },
+    "layer480": {
+      "exit_code": 0,
+      "elapsed_s": 67
+    },
+    "layer720": {
+      "exit_code": 0,
+      "elapsed_s": 61
+    },
+    "cap480": {
+      "exit_code": 0,
+      "elapsed_s": 6
+    },
+    "cap720": {
+      "exit_code": 0,
+      "elapsed_s": 6
+    },
+    "cap480_24": {
+      "exit_code": 0,
+      "elapsed_s": 4
+    },
+    "cap480_32": {
+      "exit_code": 0,
+      "elapsed_s": 5
+    }
+  },
+  "files": [
+    "9b83d757addefc76f21526510a1e1c2eaf917d71043dc51b7ebb0f2d9ed198ac  neon-bench.py",
+    "c46fd486428a0c8bc8ec7b2b8754f212f414f07e2c2fa2bb51e3b488cfc4643d  manifest.sha256",
+    "bcb1ca2c612c95e87e16949ddf0bb8fd00c8bad0b557e2e0b408e1f8fdc1e636  backend.sha256"
+  ],
+  "parity": [
+    {
+      "section": "parity",
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "torch": "2.11.0+cu130"
+    },
+    {
+      "check": "int8_grouped_mm",
+      "label": "gate_up_480p",
+      "rows": 13696,
+      "n": 4096,
+      "k": 512,
+      "old_vs_fp32": {
+        "rel_l2": 0.002348,
+        "cos": 0.9999972,
+        "max_abs": 0.581146
+      },
+      "new_vs_fp32": {
+        "rel_l2": 0.001659,
+        "cos": 0.9999986,
+        "max_abs": 0.499847
+      },
+      "new_vs_old": {
+        "rel_l2": 0.002561,
+        "cos": 0.9999967,
+        "max_abs": 1.0
+      },
+      "old_unpack_plus_mm_ms": 0.496,
+      "new_fused_int8_ms": 0.202,
+      "speedup": 2.461,
+      "failed_int8": false
+    },
+    {
+      "check": "int8_grouped_mm",
+      "label": "down_480p",
+      "rows": 13696,
+      "n": 512,
+      "k": 2048,
+      "old_vs_fp32": {
+        "rel_l2": 0.002347,
+        "cos": 0.9999973,
+        "max_abs": 1.097412
+      },
+      "new_vs_fp32": {
+        "rel_l2": 0.001659,
+        "cos": 0.9999986,
+        "max_abs": 0.999939
+      },
+      "new_vs_old": {
+        "rel_l2": 0.002558,
+        "cos": 0.9999967,
+        "max_abs": 2.0
+      },
+      "old_unpack_plus_mm_ms": 0.135,
+      "new_fused_int8_ms": 0.098,
+      "speedup": 1.37,
+      "failed_int8": false
+    },
+    {
+      "check": "int8_grouped_mm",
+      "label": "gate_up_720p",
+      "rows": 16384,
+      "n": 4096,
+      "k": 512,
+      "old_vs_fp32": {
+        "rel_l2": 0.002348,
+        "cos": 0.9999973,
+        "max_abs": 0.637466
+      },
+      "new_vs_fp32": {
+        "rel_l2": 0.001659,
+        "cos": 0.9999986,
+        "max_abs": 0.499802
+      },
+      "new_vs_old": {
+        "rel_l2": 0.00256,
+        "cos": 0.9999967,
+        "max_abs": 1.0
+      },
+      "old_unpack_plus_mm_ms": 0.316,
+      "new_fused_int8_ms": 0.231,
+      "speedup": 1.371,
+      "failed_int8": false
+    },
+    {
+      "check": "int8_grouped_mm",
+      "label": "down_720p",
+      "rows": 16384,
+      "n": 512,
+      "k": 2048,
+      "old_vs_fp32": {
+        "rel_l2": 0.002347,
+        "cos": 0.9999973,
+        "max_abs": 1.084869
+      },
+      "new_vs_fp32": {
+        "rel_l2": 0.001659,
+        "cos": 0.9999987,
+        "max_abs": 0.96405
+      },
+      "new_vs_old": {
+        "rel_l2": 0.002559,
+        "cos": 0.9999967,
+        "max_abs": 2.0
+      },
+      "old_unpack_plus_mm_ms": 0.149,
+      "new_fused_int8_ms": 0.118,
+      "speedup": 1.259,
+      "failed_int8": false
+    },
+    {
+      "check": "swiglu7_rotate",
+      "rows": 4096,
+      "new_vs_old": {
+        "rel_l2": 1.5e-05,
+        "cos": 1.0,
+        "max_abs": 0.03125
+      },
+      "old_ms": 0.042,
+      "new_ms": 0.034,
+      "speedup": 1.253,
+      "failed_swiglu_rot": false
+    },
+    {
+      "check": "swiglu7_rotate",
+      "rows": 13696,
+      "new_vs_old": {
+        "rel_l2": 2e-05,
+        "cos": 1.0,
+        "max_abs": 0.0625
+      },
+      "old_ms": 0.178,
+      "new_ms": 0.124,
+      "speedup": 1.435,
+      "failed_swiglu_rot": false
+    },
+    {
+      "check": "swiglu7_rotate",
+      "rows": 16384,
+      "new_vs_old": {
+        "rel_l2": 1.9e-05,
+        "cos": 1.0,
+        "max_abs": 0.0625
+      },
+      "old_ms": 0.226,
+      "new_ms": 0.147,
+      "speedup": 1.537,
+      "failed_swiglu_rot": false
+    }
+  ],
+  "layers": [
+    {
+      "section": "layer_ab",
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "res": "480p",
+      "tokens": 27391,
+      "layer": 2,
+      "vram_cache_gb": 76,
+      "ram_cache_gb": 180,
+      "experts_per_batch": 128,
+      "token_chunk": 4096,
+      "timings": {
+        "result": "layer_ab",
+        "times": {
+          "baseline": [
+            0.4344,
+            0.4355,
+            0.4357
+          ],
+          "all": [
+            0.3815,
+            0.381,
+            0.3809
+          ],
+          "without_fused_rotation": [
+            0.3965,
+            0.3952,
+            0.3955
+          ],
+          "routing_only": [
+            0.4367,
+            0.4308,
+            0.4309
+          ],
+          "int8_mm_only": [
+            0.4043,
+            0.4007,
+            0.3998
+          ]
+        },
+        "medians": {
+          "baseline": 0.4355,
+          "all": 0.381,
+          "without_fused_rotation": 0.3955,
+          "routing_only": 0.4309,
+          "int8_mm_only": 0.4007
+        },
+        "cache_used_gib": [
+          0.0,
+          12.41015625
+        ]
+      },
+      "parity": [
+        {
+          "variant": "baseline",
+          "parity": {
+            "rel_l2": 0.0,
+            "cos": 1.0,
+            "max_abs": 0.0
+          },
+          "finite": true
+        },
+        {
+          "variant": "all",
+          "parity": {
+            "rel_l2": 0.004674,
+            "cos": 0.9999891,
+            "max_abs": 0.75
+          },
+          "finite": true
+        },
+        {
+          "variant": "without_fused_rotation",
+          "parity": {
+            "rel_l2": 0.004673,
+            "cos": 0.9999891,
+            "max_abs": 0.75
+          },
+          "finite": true
+        },
+        {
+          "variant": "routing_only",
+          "parity": {
+            "rel_l2": 2e-05,
+            "cos": 1.0,
+            "max_abs": 0.125
+          },
+          "finite": true
+        },
+        {
+          "variant": "int8_mm_only",
+          "parity": {
+            "rel_l2": 0.004673,
+            "cos": 0.9999891,
+            "max_abs": 0.75
+          },
+          "finite": true
+        }
+      ],
+      "speedup": 1.143,
+      "elapsed_reduction_pct": 12.514
+    },
+    {
+      "section": "layer_ab",
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "res": "720p",
+      "tokens": 115768,
+      "layer": 2,
+      "vram_cache_gb": 76,
+      "ram_cache_gb": 180,
+      "experts_per_batch": 64,
+      "token_chunk": 2048,
+      "timings": {
+        "result": "layer_ab",
+        "times": {
+          "baseline": [
+            2.6955,
+            2.6968,
+            2.701
+          ],
+          "all": [
+            2.5603,
+            2.5641,
+            2.568
+          ],
+          "without_fused_rotation": [
+            2.6267,
+            2.6321,
+            2.634
+          ],
+          "routing_only": [
+            2.693,
+            2.6999,
+            2.7032
+          ],
+          "int8_mm_only": [
+            2.6249,
+            2.6349,
+            2.6364
+          ]
+        },
+        "medians": {
+          "baseline": 2.6968,
+          "all": 2.5641,
+          "without_fused_rotation": 2.6321,
+          "routing_only": 2.6999,
+          "int8_mm_only": 2.6349
+        },
+        "cache_used_gib": [
+          0.0,
+          12.41015625
+        ]
+      },
+      "parity": [
+        {
+          "variant": "baseline",
+          "parity": {
+            "rel_l2": 0.0,
+            "cos": 1.0,
+            "max_abs": 0.0
+          },
+          "finite": true
+        },
+        {
+          "variant": "all",
+          "parity": {
+            "rel_l2": 0.004823,
+            "cos": 0.9999884,
+            "max_abs": 0.75
+          },
+          "finite": true
+        },
+        {
+          "variant": "without_fused_rotation",
+          "parity": {
+            "rel_l2": 0.004823,
+            "cos": 0.9999884,
+            "max_abs": 0.75
+          },
+          "finite": true
+        },
+        {
+          "variant": "routing_only",
+          "parity": {
+            "rel_l2": 1e-06,
+            "cos": 1.0,
+            "max_abs": 0.0625
+          },
+          "finite": true
+        },
+        {
+          "variant": "int8_mm_only",
+          "parity": {
+            "rel_l2": 0.004823,
+            "cos": 0.9999884,
+            "max_abs": 0.75
+          },
+          "finite": true
+        }
+      ],
+      "speedup": 1.0518,
+      "elapsed_reduction_pct": 4.921
+    }
+  ],
+  "caps": [
+    {
+      "auto_settings": {
+        "experts_per_batch": 8,
+        "token_chunk": 256,
+        "prefetch": true,
+        "fast_grouped_mm": true,
+        "ram_cache_gb": 179,
+        "vram_cache_gb": 0
+      },
+      "section": "vram_cap",
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "res": "480p",
+      "tokens": 27391,
+      "layer": 2,
+      "cap_gib": 5.0,
+      "fraction": 0.0526,
+      "elapsed_s": 3.322,
+      "peak_allocated_gib": 2.611,
+      "peak_reserved_gib": 2.816,
+      "used_high_vram_path": false,
+      "finite": true
+    },
+    {
+      "auto_settings": {
+        "experts_per_batch": 8,
+        "token_chunk": 256,
+        "prefetch": true,
+        "fast_grouped_mm": true,
+        "ram_cache_gb": 179,
+        "vram_cache_gb": 0
+      },
+      "section": "vram_cap",
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "res": "720p",
+      "tokens": 61561,
+      "layer": 2,
+      "cap_gib": 8.0,
+      "fraction": 0.0842,
+      "elapsed_s": 3.8,
+      "peak_allocated_gib": 5.776,
+      "peak_reserved_gib": 6.008,
+      "used_high_vram_path": false,
+      "finite": true
+    },
+    {
+      "auto_settings": {
+        "experts_per_batch": 32,
+        "token_chunk": 1024,
+        "prefetch": true,
+        "fast_grouped_mm": true,
+        "ram_cache_gb": 179,
+        "vram_cache_gb": 11
+      },
+      "section": "vram_cap",
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "res": "480p",
+      "tokens": 27391,
+      "layer": 2,
+      "cap_gib": 24.0,
+      "fraction": 0.2527,
+      "elapsed_s": 1.94,
+      "peak_allocated_gib": 3.171,
+      "peak_reserved_gib": 3.873,
+      "used_high_vram_path": true,
+      "finite": true
+    },
+    {
+      "auto_settings": {
+        "experts_per_batch": 32,
+        "token_chunk": 1024,
+        "prefetch": true,
+        "fast_grouped_mm": true,
+        "ram_cache_gb": 179,
+        "vram_cache_gb": 15
+      },
+      "section": "vram_cap",
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "res": "480p",
+      "tokens": 27391,
+      "layer": 2,
+      "cap_gib": 32.0,
+      "fraction": 0.3369,
+      "elapsed_s": 1.946,
+      "peak_allocated_gib": 3.171,
+      "peak_reserved_gib": 3.873,
+      "used_high_vram_path": true,
+      "finite": true
+    }
+  ],
+  "scope": "NVIDIA RTX PRO 6000 Blackwell Server Edition. Real MAGI-2 INT8 ConvRot layer 2, synthetic inputs. Each timed variant ran three times after warmup. Caps limit the PyTorch allocator, with layer caching disabled. Planner cache figures are upper limits only. Results cover the layer, not a full pipeline."
+}

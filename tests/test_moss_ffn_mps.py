@@ -69,3 +69,45 @@ def test_custom_linear_behavior_is_not_bypassed(monkeypatch, attribute):
 def test_foreign_forward_not_recognized():
     assert not f._known_forward(lambda x: x)
     assert not f._known_forward(None)
+
+
+@pytest.mark.parametrize('args,kwargs,options', [
+    ((object(), None), {}, {}),
+    ((None, object()), {}, {}),
+    ((None, None), {'mask': object()}, {}),
+    ((), {'ref': object()}, {}),
+    ((), {'ref_kv': object()}, {}),
+    ((), {'kv_out': object()}, {}),
+    ((), {'unknown': None}, {}),
+    ((None, None), {'mask': None}, {'torus': True}),
+])
+def test_edit_inputs_unchanged(monkeypatch, args, kwargs, options):
+    monkeypatch.setenv('ASFP8_MOSS_FFN_EPILOGUE', '1')
+    monkeypatch.setattr(owner.torch_mpp_qcache, '_hardware', lambda: True)
+    monkeypatch.setattr(f, 'block', lambda *a: pytest.fail('must use the upstream block'))
+    inputs = (object(), object(), object(), object(), options, *args)
+    with torch.inference_mode():
+        actual = owner._block(lambda *a, **kw: (a, kw), None, *inputs, **kwargs)
+    assert actual == (inputs, kwargs)
+
+
+def test_text_only_with_explicit_empty_edit_slots(monkeypatch):
+    import sys
+    manager = NS(in_training=False)
+    monkeypatch.setitem(sys.modules, 'comfy.model_management', manager)
+    monkeypatch.setenv('ASFP8_MOSS_FFN_EPILOGUE', '1')
+    monkeypatch.setattr(owner.torch_mpp_qcache, '_hardware', lambda: True)
+    monkeypatch.setattr(f, 'block', lambda *a: 'fused')
+    def run():
+        return owner._block(lambda *a, **kw: 'original', None, None, None, None, None, {},
+                            None, None, mask=None)
+    with torch.no_grad():
+        assert run() == 'fused'
+        manager.in_training = True
+        assert run() == 'original'
+        manager.in_training = False
+        monkeypatch.setenv('ASFP8_MOSS_FFN_EPILOGUE', '0')
+        assert run() == 'original'
+    monkeypatch.setenv('ASFP8_MOSS_FFN_EPILOGUE', '1')
+    with torch.enable_grad():
+        assert run() == 'original'

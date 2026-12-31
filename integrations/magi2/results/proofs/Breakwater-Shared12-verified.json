@@ -1,0 +1,69 @@
+{
+  "tag": "spatial12",
+  "label": "Breakwater-Shared12",
+  "plan_rows": {
+    "8192": 640
+  },
+  "original_wall_s": 632.634,
+  "new_wall_s": 587.892,
+  "time_saved_pct": 7.072335663274498,
+  "published": {
+    "reference": "spatial12",
+    "candidate": "Breakwater-Shared12",
+    "reference_container_sha256": "3b30060cee02c5665f56ffd01a765abcca355f30adaa4e22a32a8e3a231c449b",
+    "candidate_container_sha256": "2b311ab0a46c5545f9ad72794abf73ec6ea2c30c1c6a746949bdd8d6326b76a7",
+    "matched_settings": true,
+    "changed_container_tags": [
+      "prompt",
+      "workflow"
+    ],
+    "container_duration_us": [
+      10000000,
+      10000000
+    ],
+    "video": {
+      "same_clock_and_packet_sizes": true,
+      "same_packets": true,
+      "same_codec_setup": true,
+      "reference": {
+        "codec": "h264",
+        "sha256": "c7f334c4a323be6c8881bca655690acbf94f6141e29bb1d73d3d1353544fb9eb",
+        "extradata": "b12495be7449826583febc85189bd5db7882df6f1319cac702b4b936d40dfe78",
+        "count": 125
+      },
+      "candidate": {
+        "codec": "h264",
+        "sha256": "c7f334c4a323be6c8881bca655690acbf94f6141e29bb1d73d3d1353544fb9eb",
+        "extradata": "b12495be7449826583febc85189bd5db7882df6f1319cac702b4b936d40dfe78",
+        "count": 125
+      },
+      "frames": 125,
+      "changed_frames": 0,
+      "same_times": true,
+      "yuv_samples": 86016000,
+      "changed_yuv": 0
+    },
+    "audio": {
+      "same_clock_and_packet_sizes": true,
+      "same_packets": true,
+      "same_codec_setup": true,
+      "reference": {
+        "codec": "aac",
+        "sha256": "087f533c461fd6008df4d1ef6f61e712e714a26bec436681b98bfe088df79f30",
+        "extradata": "03823224971f2d9dbb76d83a08f766351447f08b3739cd2fc36182f306ae3e02",
+        "count": 432
+      },
+      "candidate": {
+        "codec": "aac",
+        "sha256": "087f533c461fd6008df4d1ef6f61e712e714a26bec436681b98bfe088df79f30",
+        "extradata": "03823224971f2d9dbb76d83a08f766351447f08b3739cd2fc36182f306ae3e02",
+        "count": 432
+      },
+      "same_times": true,
+      "pcm_values": 882688,
+      "changed_pcm": 0
+    },
+    "match": true
+  },
+  "pass": true
+}

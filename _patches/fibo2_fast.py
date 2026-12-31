@@ -128,6 +128,12 @@ def _gated_residual(x, y, norm, gate, span):
 def _attention_core(q, k, v, heads, options):
     global _attention_dead
     b, h, n, d = q.shape
+    from . import attn_router_mps
+    if attn_router_mps.automatic_int8(options):
+        from . import int8_attention_mps
+        result = int8_attention_mps.try_auto(q, k, v, heads, skip_reshape=True)
+        if result is not None:
+            return result
     if (_enabled('ATTN') and not _attention_dead and torch_mpp_qcache._hardware() and d == 128 and k.shape == q.shape == v.shape
             and all(t.is_contiguous() for t in (q, k, v)) and 2048 <= n <= 32768
             and not options.get('optimized_attention_override')):

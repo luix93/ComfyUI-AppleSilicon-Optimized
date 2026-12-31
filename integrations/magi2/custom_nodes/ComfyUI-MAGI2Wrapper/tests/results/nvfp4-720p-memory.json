@@ -1,0 +1,67 @@
+{
+  "wrapper_git_revision": "7fc1c9d01ef946e34ea364f1a9b4741b83efbc2d",
+  "hardware": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "mode": "single-step sampling and decode memory test; not a quality sample",
+  "checkpoint": "MAGI-2-NVFP4",
+  "cuda_allocator_cap_MiB": 8192,
+  "peak_allocated_MiB": 5972.77,
+  "peak_reserved_MiB": 7090.0,
+  "peak_driver_sampled_MiB": 7842,
+  "driver_sample_ms": 50,
+  "peak_host_process_kib": 10145968,
+  "layers_completed": 40,
+  "progress_events": 40,
+  "file": "low720.mp4",
+  "sha256": "a95a8222cf2d8aed200df00a31afc59edcd1b25db0169df2204d9febabacfb90",
+  "bytes": 3335108,
+  "workflow_uuid": "a624cac3-f4fa-4916-a998-9f2f35fbd290",
+  "prompt_uuid": "0b89d9b8-2363-4605-9c1a-8680c729a346",
+  "success": true,
+  "prompt_and_workflow_embedded": true,
+  "width": 1280,
+  "height": 720,
+  "fps": 12.5,
+  "frames": 65,
+  "duration_seconds": 5.2,
+  "video_codec": "h264",
+  "distinct_frames": 65,
+  "luma_mean": 101.83,
+  "luma_std": 52.49,
+  "audio_codec": "aac",
+  "audio_hz": 44100,
+  "audio_channels": 2,
+  "audio_duration": 5.2,
+  "audio_rms_dbfs": -27.97,
+  "settings": {
+    "experts_per_batch": 8,
+    "token_chunk": 256,
+    "prefetch": true,
+    "fast_grouped_mm": true,
+    "ram_cache_gb": 0,
+    "vram_cache_gb": 0
+  },
+  "sampling": {
+    "width": 1280,
+    "height": 720,
+    "seconds": 5.0,
+    "fps": 12.5,
+    "steps": 1,
+    "seed": 42,
+    "model": [
+      "2",
+      0
+    ],
+    "text": [
+      "3",
+      0
+    ]
+  },
+  "tile_size": 256,
+  "elapsed_seconds": 224.285,
+  "comfyui_prompt_executed_seconds": 224.28,
+  "steps": 1,
+  "step_seconds": [
+    194.4
+  ],
+  "denoise_seconds": 194.4
+}

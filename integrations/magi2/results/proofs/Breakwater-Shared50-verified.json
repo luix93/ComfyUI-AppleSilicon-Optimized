@@ -1,0 +1,389 @@
+{
+  "tag": "spatial50",
+  "label": "Breakwater-Shared50",
+  "plan_rows": {
+    "8192": 640
+  },
+  "original_wall_s": 813.098,
+  "new_wall_s": 783.524,
+  "time_saved_pct": 3.63719994391819,
+  "published": {
+    "reference": "spatial50",
+    "candidate": "Breakwater-Shared50",
+    "reference_container_sha256": "c7f9b430ebf55d7898fd9746e7e9acc6606f08fa5eb5f6f83e7a351f186be06b",
+    "candidate_container_sha256": "60f105771ea0629c55047ac42bdd165d57c7e4603485cf7128f11f4e33b8daa1",
+    "matched_settings": true,
+    "changed_container_tags": [
+      "prompt",
+      "workflow"
+    ],
+    "container_duration_us": [
+      10000000,
+      10000000
+    ],
+    "video": {
+      "same_clock_and_packet_sizes": true,
+      "same_packets": true,
+      "same_codec_setup": true,
+      "reference": {
+        "codec": "h264",
+        "sha256": "a84f755bd43869e967295cdcb14d0ef60cd2efab211b2199491f21b9de8e0419",
+        "extradata": "b12495be7449826583febc85189bd5db7882df6f1319cac702b4b936d40dfe78",
+        "count": 125
+      },
+      "candidate": {
+        "codec": "h264",
+        "sha256": "a84f755bd43869e967295cdcb14d0ef60cd2efab211b2199491f21b9de8e0419",
+        "extradata": "b12495be7449826583febc85189bd5db7882df6f1319cac702b4b936d40dfe78",
+        "count": 125
+      },
+      "frames": 125,
+      "changed_frames": 0,
+      "same_times": true,
+      "yuv_samples": 86016000,
+      "changed_yuv": 0
+    },
+    "audio": {
+      "same_clock_and_packet_sizes": true,
+      "same_packets": true,
+      "same_codec_setup": true,
+      "reference": {
+        "codec": "aac",
+        "sha256": "b76deb734b6ca2242172ad6b8fa16ffa939773c25763a17e3dceeac88cfcb0f9",
+        "extradata": "03823224971f2d9dbb76d83a08f766351447f08b3739cd2fc36182f306ae3e02",
+        "count": 432
+      },
+      "candidate": {
+        "codec": "aac",
+        "sha256": "b76deb734b6ca2242172ad6b8fa16ffa939773c25763a17e3dceeac88cfcb0f9",
+        "extradata": "03823224971f2d9dbb76d83a08f766351447f08b3739cd2fc36182f306ae3e02",
+        "count": 432
+      },
+      "same_times": true,
+      "pcm_values": 882688,
+      "changed_pcm": 0
+    },
+    "match": true
+  },
+  "pass": true,
+  "control": "Breakwater-Previous50",
+  "control_wall_s": 823.51,
+  "paired_time_saved_pct": 4.8555573095651505,
+  "matched_job": {
+    "reference": "Breakwater-Previous50",
+    "candidate": "Breakwater-Shared50",
+    "reference_container_sha256": "2536c229a04cf043229979e2fc4838bde86c8537bbcf8695b8aff688e548eadd",
+    "candidate_container_sha256": "60f105771ea0629c55047ac42bdd165d57c7e4603485cf7128f11f4e33b8daa1",
+    "matched_settings": true,
+    "changed_container_tags": [
+      "prompt",
+      "workflow"
+    ],
+    "container_duration_us": [
+      10000000,
+      10000000
+    ],
+    "video": {
+      "same_clock_and_packet_sizes": true,
+      "same_packets": true,
+      "same_codec_setup": true,
+      "reference": {
+        "codec": "h264",
+        "sha256": "a84f755bd43869e967295cdcb14d0ef60cd2efab211b2199491f21b9de8e0419",
+        "extradata": "b12495be7449826583febc85189bd5db7882df6f1319cac702b4b936d40dfe78",
+        "count": 125
+      },
+      "candidate": {
+        "codec": "h264",
+        "sha256": "a84f755bd43869e967295cdcb14d0ef60cd2efab211b2199491f21b9de8e0419",
+        "extradata": "b12495be7449826583febc85189bd5db7882df6f1319cac702b4b936d40dfe78",
+        "count": 125
+      },
+      "frames": 125,
+      "changed_frames": 0,
+      "same_times": true,
+      "yuv_samples": 86016000,
+      "changed_yuv": 0
+    },
+    "audio": {
+      "same_clock_and_packet_sizes": true,
+      "same_packets": true,
+      "same_codec_setup": true,
+      "reference": {
+        "codec": "aac",
+        "sha256": "b76deb734b6ca2242172ad6b8fa16ffa939773c25763a17e3dceeac88cfcb0f9",
+        "extradata": "03823224971f2d9dbb76d83a08f766351447f08b3739cd2fc36182f306ae3e02",
+        "count": 432
+      },
+      "candidate": {
+        "codec": "aac",
+        "sha256": "b76deb734b6ca2242172ad6b8fa16ffa939773c25763a17e3dceeac88cfcb0f9",
+        "extradata": "03823224971f2d9dbb76d83a08f766351447f08b3739cd2fc36182f306ae3e02",
+        "count": 432
+      },
+      "same_times": true,
+      "pcm_values": 882688,
+      "changed_pcm": 0
+    },
+    "match": true
+  },
+  "trajectory": [
+    {
+      "event": "prompt",
+      "step": null,
+      "match": true,
+      "prompt_bytes": 6225920
+    },
+    {
+      "event": "velocity",
+      "step": 1,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 2,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 3,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 4,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 5,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 6,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 7,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 8,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 9,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 10,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 11,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 12,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 13,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 14,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 15,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 16,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "final",
+      "step": null,
+      "match": true,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    }
+  ],
+  "exact_trajectory": true
+}

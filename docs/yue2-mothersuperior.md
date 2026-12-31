@@ -1,7 +1,9 @@
 # YuE2 Mothersuperior instrumental workflow
 
-Import [the visual workflow](../workflows/audio_yue2_mothersuperior_instrumental.json)
-into ComfyUI. An [API version](../workflows/audio_yue2_mothersuperior_instrumental.api.json)
+This historical example is available in the December 20 snapshot. It uses no Apple Silicon workflow nodes.
+
+Import [the visual workflow](https://github.com/luix93/ComfyUI-AppleSilicon-Optimized/blob/f142d3cc161a1738545486f6043ea57ead167a80/workflows/audio_yue2_mothersuperior_instrumental.json)
+into ComfyUI. An [API version](https://github.com/luix93/ComfyUI-AppleSilicon-Optimized/blob/f142d3cc161a1738545486f6043ea57ead167a80/workflows/audio_yue2_mothersuperior_instrumental.api.json)
 is also provided. This uses native ComfyUI nodes and the existing Apple Silicon
 optimization pack; it adds no third-party node dependency.
 

@@ -41,25 +41,43 @@ template <typename T> inline void hadamard(thread T& a, thread T& b) {
 // A BF16 matrix: same product, no decode
 typedef device const bfloat* Row;
 inline Row row_at(Row w, ulong row, uint K) { return w + row * K; }
-inline void blocks2(Row r, device const uchar*, device const float*, float, const uint c, const bool have0, const bool have1, thread float4* w) {
+inline void blocks2(Row r, device const uchar*, device const float*, float, const uint c, const bool have0, const bool have1, thread float4* w, const uint K) {
   w[0] = have0 ? float4(*((device const packed_bfloat4*)(r + c))) : 0; w[1] = have0 ? float4(*((device const packed_bfloat4*)(r + c + 4))) : 0;
   w[2] = have1 ? float4(*((device const packed_bfloat4*)(r + c + 256))) : 0; w[3] = have1 ? float4(*((device const packed_bfloat4*)(r + c + 260))) : 0;
 }
-#elif defined(W4)
-// Grouped 4-bit codes (asym_w4a8_int8): Kitchen decodes int8 = round(clamp(book[code] * s_rel)), rounds int8 * s_channel to
+#elif defined(W4) || defined(W3)
+// Grouped 3-bit and 4-bit codes: Kitchen decodes int8 = round(clamp(book[code] * s_rel)), rounds int8 * s_channel to
 // BF16, then multiplies by H with fp32 accumulation. Sums of 256 such values (8 significant bits over 7 binades) are exact
 // in fp32 in any order, so the fast transform gives the same numbers. `book` follows the N channel scales in `scale`.
 typedef device const uchar* Row;
 inline float e4m3(uint b) { const uint m = b & 0x7f; return m < 8 ? float(m) * 0x1p-9f : as_type<float>((m << 20) + (120u << 23)); }
+#ifdef W3
+inline Row row_at(Row w, ulong row, uint K) { return w + row * ((K / 8) * 3); }
+inline float4 unpack3(const uint low, const uint high, device const float* book) {
+  // Eight levels. Per group of four codes, low has four two-bit fields and
+  // high supplies one extra bit to each field in increasing column order.
+  const uint4 shift = uint4(0, 1, 2, 3);
+  const uint4 code = ((uint4(low) >> (2u * shift)) & 3u) | (((uint4(high) >> shift) & 1u) << 2u);
+  return float4(book[code.x], book[code.y], book[code.z], book[code.w]);
+}
+#else
 inline Row row_at(Row w, ulong row, uint K) { return w + row * (K / 2); }
-inline void block(Row r, device const uchar* rel, device const float* book, const float s, const uint c, const bool have,
+#endif
+inline void block(Row r, device const uchar* rel, device const float* book, const float s, const uint c, const bool have, const uint K,
                   thread float4& lo, thread float4& hi) {
   lo = hi = 0;
   if (have) {
-    const uchar4 b = uchar4(*((device const packed_uchar4*)(r + c / 2)));
     const float g = e4m3(rel[c / 16]);
+#ifdef W3
+    // K/4 bytes of low bits then K/8 bytes of high bits. No W4 repack.
+    const uint high = r[K / 4 + c / 8];
+    const float4 p = unpack3(r[c / 4], high, book) * g;
+    const float4 q = unpack3(r[c / 4 + 1], high >> 4, book) * g;
+#else
+    const uchar4 b = uchar4(*((device const packed_uchar4*)(r + c / 2)));
     const float4 p = float4(book[b.x & 15], book[b.x >> 4], book[b.y & 15], book[b.y >> 4]) * g;
     const float4 q = float4(book[b.z & 15], book[b.z >> 4], book[b.w & 15], book[b.w >> 4]) * g;
+#endif
     lo = round_bf(clamp(rint(p), -127.0f, 127.0f) * s);
     hi = round_bf(clamp(rint(q), -127.0f, 127.0f) * s);
   }
@@ -67,9 +85,9 @@ inline void block(Row r, device const uchar* rel, device const float* book, cons
   lo = round_bf(lo * NORM); hi = round_bf(hi * NORM);
 }
 inline void blocks2(Row r, device const uchar* rel, device const float* book, const float s, const uint c, const bool have0, const bool have1,
-                    thread float4* w) {
-  block(r, rel, book, s, c, have0, w[0], w[1]);
-  block(r, rel, book, s, c + 256, have1, w[2], w[3]);
+                    thread float4* w, const uint K) {
+  block(r, rel, book, s, c, have0, K, w[0], w[1]);
+  block(r, rel, book, s, c + 256, have1, K, w[2], w[3]);
 }
 #else
 // INT8 codes. Every int holds two weights, P = lo + 65536 * hi with |lo|, |hi| <= 127 * 256: adds act on both exactly.
@@ -79,7 +97,7 @@ inline float4 low(int4 p) { return float4(short4(p)); }
 inline float4 high(int4 p) { return float4((p + 0x8000) >> 16); }
 inline int4 load4(device const char* p) { return int4(*((device const packed_char4*)p)); }
 inline void blocks2(Row r, device const uchar*, device const float*, float s, const uint c, const bool have0, const bool have1,
-                    thread float4* w) {
+                    thread float4* w, const uint K) {
   s *= NORM;
   int4 lo = 0, hi = 0;
   if (have0) { lo = load4(r + c); hi = load4(r + c + 4); }
@@ -101,7 +119,7 @@ inline float row_dot(Row r, device const uchar* rel, device const float* book, d
     const bool partial = K - base < 1024 && (K & 255) != 0;       // the last block may be short: lanes past K skip it
     for (uint b = 0; b < nb; b += 2) {
       const uint c = base + b * 256 + lane * 8;
-      blocks2(r, rel, book, s, c, !partial || c < K, b + 1 < nb && (!partial || c + 256 < K), w + 2 * b);
+      blocks2(r, rel, book, s, c, !partial || c < K, b + 1 < nb && (!partial || c + 256 < K), w + 2 * b, K);
     }
     for (; e < end; e++) {
       const uint v = ex[e], c = (v >> 16) - base;
@@ -130,7 +148,7 @@ inline float row_dot(Row r, device const uchar* rel, device const float* book, d
   return simd_sum(acc);
 }
 
-// One weight: codes, group scales (4-bit only), channel scales followed by the codebook, correction offsets and entries.
+// One weight: codes, group scales (3/4-bit only), channel scales followed by the codebook, correction offsets and entries.
 #define WEIGHT(i) Row W##i, device const uchar* R##i, device const float* s##i, device const uint* o##i, device const uint* e##i
 #define DOT(i, row, n) row_dot(row_at(W##i, row, K), R##i + ulong(row) * (K / 16), s##i + (n), x, s##i[row], \
                                e##i, o##i[row], o##i[(row) + 1], K, lane)
@@ -168,8 +186,13 @@ kernel void gemv3(WEIGHT(0), WEIGHT(1), WEIGHT(2), device const bfloat* x, devic
 // y = x W^T for S = 2..8 input rows (speculative decoding). PyTorch multiplies these on the matrix unit, whose additions are:
 // eight accumulators, number c over channels 64 c + 512 i; in each, per 16 channels and for m = 0..3 in order,
 // acc += (t[2m] + t[2m+1]) + (t[2m+8] + t[2m+9]); then the eight in order. Weights are decoded once for all rows.
+// In the wide specialization each lane also contributes to row mine+8.
+// Keep short blocks on the original 8-row allocation.
+#ifndef VERIFY_BANKS
+#define VERIFY_BANKS 1
+#endif
 kernel void gemm(WEIGHT(0), device const bfloat* x, device bfloat* y, constant uint& S, ROWS_ARGS) {
-  threadgroup float4 share[4][8][16];
+  threadgroup float4 share[4][8 * VERIFY_BANKS][16];
   const uint row = tg * nsg + sg;
   if (row >= N) return;
   Row r = row_at(W0, row, K);
@@ -178,11 +201,11 @@ kernel void gemm(WEIGHT(0), device const bfloat* x, device bfloat* y, constant u
   const float s = s0[row];
   uint e = o0[row];
   const uint end = o0[row + 1], group = lane / 8, mine = lane % 8;
-  float acc[2] = {0, 0};
+  float acc[2 * VERIFY_BANKS] = {};
   for (uint base = 0; base < K; base += 512) {
     float4 w[4];
     const bool two = base + 256 < K;
-    blocks2(r, rel, book, s, base + lane * 8, true, two, w);
+    blocks2(r, rel, book, s, base + lane * 8, true, two, w, K);
     for (; e < end; e++) {
       const uint v = e0[e], c = (v >> 16) - base;
       if (c >= 512) break;
@@ -198,14 +221,20 @@ kernel void gemm(WEIGHT(0), device const bfloat* x, device bfloat* y, constant u
         if ((lane & 1) == 0) share[sg][i][lane / 2] = q;
       }
       simdgroup_barrier(mem_flags::mem_threadgroup);
-      if (mine < S) for (uint j = 0; j < 4; j++) {
-        const float4 q = share[sg][mine][group * 4 + j];
-        acc[b] = (((acc[b] + q.x) + q.y) + q.z) + q.w;
+      for (uint bank = 0; bank < VERIFY_BANKS; ++bank) {
+        const uint i = mine + 8 * bank, slot = 2 * bank + b;
+        if (i < S) for (uint j = 0; j < 4; j++) {
+          const float4 q = share[sg][i][group * 4 + j];
+          acc[slot] = (((acc[slot] + q.x) + q.y) + q.z) + q.w;
+        }
       }
       simdgroup_barrier(mem_flags::mem_threadgroup);
     }
   }
-  if (mine < S) share[sg][mine][group] = float4(acc[0], acc[1], 0, 0);
+  for (uint bank = 0; bank < VERIFY_BANKS; ++bank) {
+    const uint i = mine + 8 * bank;
+    if (i < S) share[sg][i][group] = float4(acc[2 * bank], acc[2 * bank + 1], 0, 0);
+  }
   simdgroup_barrier(mem_flags::mem_threadgroup);
   if (lane < S) {
     float t = share[sg][lane][0].x;
@@ -227,7 +256,7 @@ kernel void decode(Row W, device const uchar* R, device const float* scale, devi
                    uint2 g [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]]) {
   const uint c = g.x * 256 + lane * 8;
   float4 w[4];
-  blocks2(row_at(W, g.y, K), R + ulong(g.y) * (K / 16), book, scale[g.y], c, c < K, false, w);
+  blocks2(row_at(W, g.y, K), R + ulong(g.y) * (K / 16), book, scale[g.y], c, c < K, false, w, K);
   if (c >= K) return;
   const ulong at = ulong(g.y) * K + c;
   for (uint i = 0; i < 4; i++) { out[at + i] = bfloat(w[0][i]); out[at + 4 + i] = bfloat(w[1][i]); }

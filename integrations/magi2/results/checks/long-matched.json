@@ -1,0 +1,111 @@
+{
+  "metadata": {
+    "device": "Apple M5 Ultra",
+    "os": "27.0.1",
+    "torch": "2.15.0",
+    "rev": "d0f2af8b66b20da4baa50644c0cd3f887a2eae2e"
+  },
+  "args": {
+    "rows": [
+      116242
+    ],
+    "count": 3,
+    "style": "captured",
+    "name": "long-matched"
+  },
+  "results": [
+    {
+      "n": 116242,
+      "active": true,
+      "words": 952254464,
+      "diff": 0,
+      "warm": [],
+      "timings": [
+        {
+          "order": [
+            0,
+            1,
+            1,
+            0
+          ],
+          "times": [
+            5639.3762500956655,
+            3695.55850001052,
+            3691.571292001754,
+            5620.6662089098245
+          ],
+          "ref": 5630.021229502745,
+          "trial": 3693.564896006137,
+          "percent": 34.39518706162391
+        },
+        {
+          "order": [
+            1,
+            0,
+            0,
+            1
+          ],
+          "times": [
+            3696.6489998158067,
+            5640.709541970864,
+            5626.685166032985,
+            3690.555959008634
+          ],
+          "ref": 5633.697354001924,
+          "trial": 3693.6024794122204,
+          "percent": 34.43732867921185
+        },
+        {
+          "order": [
+            0,
+            1,
+            1,
+            0
+          ],
+          "times": [
+            5713.8576249126345,
+            3917.096624849364,
+            3851.591874845326,
+            5658.276375150308
+          ],
+          "ref": 5686.067000031471,
+          "trial": 3884.344249847345,
+          "percent": 31.686625398085422
+        }
+      ],
+      "summary": {
+        "ref": 5633.697354001924,
+        "trial": 3693.6024794122204,
+        "median_pct": 34.39518706162391,
+        "mean_pct": 33.50638037964039,
+        "range_pct": [
+          31.686625398085422,
+          34.43732867921185
+        ],
+        "resampled_median_percentiles": [
+          31.686625398085422,
+          34.43732867921185
+        ],
+        "faster": 3,
+        "sets": 3
+      }
+    }
+  ],
+  "pinned": {
+    "tools/long_probe.py": "56bbfa8e9bc230ea4df0cb507635e942b0a0fe322355b93c1a3522e21aac6696",
+    "tools/long_layers.py": "100e55df091e22e08a4b4b950bc026f79f6560705600213e0be5934ed0b53c54",
+    "bridge/MAGI2Verified/backend/stream.py": "18df3555316a18d4331e49143fd74fa30e010c753b1eda5ba3d4ebb1af33718c",
+    "custom_nodes/MAGI2MacBF16/experts.metal": "89aba911eac349c8342faae68f672eca1b364c28be22d25ea2a93c44d2f76071",
+    "custom_nodes/MAGI2MacBF16/rotation.metal": "55ca9cdc47a0e5db02ef0d23a6630c278f65d26df5040ede6cb123b7c139aa8c",
+    "custom_nodes/MAGI2MacBF16/attention.metal": "6bdd607b9d9aa07d191a086d2982196e3dbec10d9a9681bf0b2aeedcf0357868",
+    "custom_nodes/MAGI2MacBF16/projections.metal": "73e08404e07059b7debf1f004b5618273d7febe2fb0e56dbdfcf0cb7cd12eccc",
+    "custom_nodes/MAGI2MacBF16/__init__.py": "3ab3ac0b63a1c50327cae045374942da2429d9131ff3f50be816ef25d3901b67",
+    "custom_nodes/MAGI2MacBF16/fusion.metal": "3b5c59a483f369d7fe4e4ee5a4c2cc210e9d968ec26f344007be49ad0be9e710",
+    "custom_nodes/MAGI2MacBF16/kernels.py": "42973979216e7011411fdd7b160592ad0ebea9da8ad90a12cce0e6cafc3a97a4",
+    "custom_nodes/MAGI2MacBF16/projections.py": "9e0d495b1080bd9d555f87963267c84a9ee9e9055d776a2b37c37b1121c96a0a",
+    "custom_nodes/MAGI2MacBF16/backend.json": "75a981caeeb12f466701b258500070a65bad45c6bf1ab48b4a7d3ff6023e5ca3",
+    "custom_nodes/MAGI2MacBF16/reduction.metal": "670207d0d2cd6c105259ec93ce00b2cca7494b06320e2b71b03b30d899e60e2c",
+    "experiments/MAGI2MacLong/__init__.py": "118a776318e2781417362d9adc8be26da7be7f4a44c4a77b55a343da207577c6",
+    "experiments/MAGI2MacLong/tested.json": "efd1d0799f1c4ec57503cb661ec18cd18864d41eb7c75d70c1f11ed9b1418deb"
+  }
+}

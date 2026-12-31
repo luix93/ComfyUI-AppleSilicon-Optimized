@@ -29,10 +29,11 @@ Two layers of this patch, both byte-identical to the stand-in:
    product (64 fused-multiply lanes, adjacent tree), of the RMS mean (32
    sequential lanes, adjacent tree) and of the 4-tap sum; `precise` exp, log
    and sqrt; PyTorch's own log1p for softplus; activations through lookup tables
-   that PyTorch fills over all 65,536 BF16 inputs. The one reduction whose order
-   was not identified (a 128-term sum over a middle axis) stays a PyTorch call.
+   that PyTorch fills over all 65,536 BF16 inputs. PyTorch handles the 128-term
+   sum over the middle axis. Above eight rows the reduction order can change,
+   so PyTorch sums Q and K separately and finishes the RMS norm and gate.
    These orders belong to this PyTorch and macOS, so the first decode of each
-   layer shape runs 20 random steps through both paths and keeps the kernels
+   layer shape runs 20 steps including a full-width tree through both paths and keeps the kernels
    only if every state, buffer row and output matches bit for bit.
 
 Not covered: a state that already holds inf or NaN, where the original's dead
@@ -155,8 +156,7 @@ def _conv_kernel(proj, conv_state, conv_w, conv_b, proj_buf, qkv_buf, ctl, seq, 
     """The whole conv step in one kernel. False when this call is outside what the kernel covers."""
     batch, _, channels = proj.shape
     bf = torch.bfloat16
-    # Verified for up to 8 rows per step, which is ComfyUI's limit (SPEC_ROWS); more keep the PyTorch path.
-    if (conv_b is not None or batch != 1 or seq > 8 or conv_state.shape[2] != 3 or conv_w.shape != (channels, 4)
+    if (conv_b is not None or batch != 1 or seq > slot_max or conv_state.shape[2] != 3 or conv_w.shape != (channels, 4)
             or not (proj.dtype == conv_state.dtype == conv_w.dtype == proj_buf.dtype == qkv_buf.dtype == bf)
             or tuple(proj_buf.shape) != (2, 1, slot_max, channels) or tuple(qkv_buf.shape) != (2, 1, channels, slot_max)
             or ctl.numel() != 2 + 3 * slot_max or slot_max > 16
@@ -185,7 +185,7 @@ def _decode_kernel(x, w_a, w_b, dt_bias, g_decay, state, key_dim, num_key_heads,
     channels = 2 * key_dim + heads * value_dim
     bf, f32 = torch.bfloat16, torch.float32
     entry = getattr(ctl, '_as_tracker', {}).get('_as_qk32', {}).get(id(qkv_buf))
-    if (entry is None or entry.get('stamp') != (parity, seq) or batch != 1 or seq > 8 or key_dim_head != 128 or value_dim != 128
+    if (entry is None or entry.get('stamp') != (parity, seq) or batch != 1 or seq > slot_max or key_dim_head != 128 or value_dim != 128
             or key_dim != num_key_heads * 128 or heads % num_key_heads
             or not (x.dtype == z.dtype == norm_weight.dtype == qkv_buf.dtype == bf)
             or not (state.dtype == gates_buf.dtype == sumsq_buf.dtype == dt_bias.dtype == g_decay.dtype == f32)
@@ -202,14 +202,21 @@ def _decode_kernel(x, w_a, w_b, dt_bias, g_decay, state, key_dim, num_key_heads,
     a = torch.nn.functional.linear(x, w_a)      # [1, S, Hv] bf16
     b = torch.nn.functional.linear(x, w_b)
     # the q and k rows as the conv kernel left them in fp32: [1, 2 * Hk, 128, S]
-    ss = entry['buf'][:2 * key_dim * seq].view(1, 2 * num_key_heads, 128, seq).square().sum(2)
+    qk = entry['buf'][:2 * key_dim * seq].view(1, 2 * num_key_heads, 128, seq)
+    # On a full 16-row verify, combining Q and K changes MPS's reduction
+    # order for 16 heads. Match Kitchen's two reductions on wider calls.
+    if seq > 8:
+        q, k = qk.chunk(2, dim=1)
+        ss = torch.cat((q.square().sum(2), k.square().sum(2)), dim=1)
+    else:
+        ss = qk.square().sum(2)
     out = torch.empty((1, seq, heads, 128), dtype=bf, device=x.device)
     _, sigmoid, silu = _luts(x.device)
     lib.delta_decode(state, qkv_buf, gates_buf, sumsq_buf, ss, _readable(a), _readable(b), _readable(dt_bias),
                      _readable(g_decay), _readable(z), _readable(norm_weight), sigmoid, silu, ctl, out,
                      seq, num_key_heads, heads // num_key_heads, float(scale), float(eps), 0.0, slot_max,
                      threads=heads * 128, group_size=128)
-    return out
+    return _norm_gate(out, z, norm_weight, eps) if seq > 8 else out
 
 
 def _conv(original, slot_max, proj, conv_state, conv_w, conv_b, proj_buf, qkv_buf, ctl, kernel=None):
@@ -337,13 +344,16 @@ def _decode(original, slot_max, x, w_a, w_b, dt_bias, g_decay, state, key_dim, n
         if prog[e] & 32:
             st = n
 
-    # torch rms_norm (fp32 compute, one rounding) times a bf16 silu gate
-    oc = oc.to(dtype).float()
-    rstd = torch.rsqrt(oc.square().mean(-1, keepdim=True) + eps)
-    y = (oc * rstd * norm_weight.float()).to(dtype)
-    gate = torch.nn.functional.silu(z.view(batch, seq, heads, value_dim))
     _calls += 1
-    return y * gate
+    return _norm_gate(oc.to(dtype), z, norm_weight, eps)
+
+
+def _norm_gate(oc, z, norm_weight, eps):
+    """Match Kitchen's RMS reduction and single rounding before the SiLU gate."""
+    x = oc.float()
+    rstd = torch.rsqrt(x.square().mean(-1, keepdim=True) + eps)
+    y = (x * rstd * norm_weight.float()).to(oc.dtype)
+    return y * torch.nn.functional.silu(z.view_as(oc))
 
 
 def _random_tree(rnd, seq):
@@ -404,7 +414,7 @@ def compare_paths(num_key_heads, heads, device, steps=(('single', 6), ('tree', 1
         return t.float().cpu().reshape(-1).view(torch.int32)
     for mode, count in steps:
         for _ in range(count):
-            seq = 1 if mode == 'single' else rnd.randrange(1, max_rows + 1)
+            seq = 1 if mode == 'single' else max_rows if mode == 'full' else rnd.randrange(1, max_rows + 1)
             pending = min(prev_seq, 1) if mode == 'single' else rnd.randrange(0, prev_seq + 1)
             slots = list(range(slot_max))
             if mode != 'single' and pending:
@@ -446,7 +456,8 @@ def _selftest(num_key_heads, heads, device, slot_max=8):
     global _calls, _kernel_calls
     saved = _calls, _kernel_calls
     try:
-        same, ran = compare_paths(num_key_heads, heads, device, slot_max=slot_max)
+        same, ran = compare_paths(num_key_heads, heads, device, slot_max=slot_max, max_rows=slot_max,
+                                  steps=(('single', 5), ('full', 1), ('single', 1), ('tree', 13)))
         ok = same and ran == 40       # both kernels on every one of the 20 steps
     except Exception as exc:
         logging.warning('%s kernel self-test failed to run (%s); keeping the PyTorch path.', TAG, exc)

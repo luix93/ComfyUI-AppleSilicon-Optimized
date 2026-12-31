@@ -1,0 +1,174 @@
+{
+  "file": "Breakwater-Spark-12.5_00001_.mp4",
+  "sha256": "5e5ab57d06e374190daf4180f9645e86d100da678c005983c898a43be2e6bb8e",
+  "durationS": 10,
+  "frames": 125,
+  "details": {
+    "streams": [
+      {
+        "codec_name": "h264",
+        "codec_type": "video",
+        "width": 896,
+        "height": 512,
+        "pix_fmt": "yuv420p",
+        "r_frame_rate": "25/2",
+        "start_time": "0.000000",
+        "duration": "10.000000",
+        "nb_frames": "125",
+        "nb_read_frames": "125"
+      },
+      {
+        "codec_name": "aac",
+        "codec_type": "audio",
+        "sample_rate": "44100",
+        "channels": 2,
+        "r_frame_rate": "0/0",
+        "start_time": "0.000000",
+        "duration": "10.000000",
+        "nb_frames": "432",
+        "nb_read_frames": "431"
+      }
+    ],
+    "format": {
+      "duration": "10.000000"
+    }
+  },
+  "stereo": {
+    "samples": 441000,
+    "peakDBFS": -5.294,
+    "rmsDBFS": -19.794,
+    "leftRightCorrelation": 0.99531,
+    "sideToStereoDB": -26.185,
+    "overFullScale": 0,
+    "differentSamplePairs": 439976
+  },
+  "blackFrames": [
+    121,
+    122,
+    123,
+    124
+  ],
+  "repeatedFrames": [
+    123
+  ],
+  "largestChanges": [
+    {
+      "index": 121,
+      "pts": 9.68,
+      "mean": 0.004,
+      "std": 0.077,
+      "max": 2,
+      "difference": 91.705
+    },
+    {
+      "index": 120,
+      "pts": 9.6,
+      "mean": 91.709,
+      "std": 22.389,
+      "max": 158,
+      "difference": 76.501
+    },
+    {
+      "index": 111,
+      "pts": 8.88,
+      "mean": 110.411,
+      "std": 64.397,
+      "max": 251,
+      "difference": 40.132
+    },
+    {
+      "index": 115,
+      "pts": 9.2,
+      "mean": 182.009,
+      "std": 62.66,
+      "max": 248,
+      "difference": 33.963
+    },
+    {
+      "index": 116,
+      "pts": 9.28,
+      "mean": 194.062,
+      "std": 45.003,
+      "max": 241,
+      "difference": 33.604
+    },
+    {
+      "index": 114,
+      "pts": 9.12,
+      "mean": 162.734,
+      "std": 75.76,
+      "max": 251,
+      "difference": 29.436
+    },
+    {
+      "index": 89,
+      "pts": 7.12,
+      "mean": 71.594,
+      "std": 55.713,
+      "max": 255,
+      "difference": 26.92
+    },
+    {
+      "index": 110,
+      "pts": 8.8,
+      "mean": 72.188,
+      "std": 52.471,
+      "max": 253,
+      "difference": 26.898
+    },
+    {
+      "index": 119,
+      "pts": 9.52,
+      "mean": 168.197,
+      "std": 29.443,
+      "max": 222,
+      "difference": 26.106
+    },
+    {
+      "index": 24,
+      "pts": 1.92,
+      "mean": 69.275,
+      "std": 40.126,
+      "max": 240,
+      "difference": 25.257
+    },
+    {
+      "index": 118,
+      "pts": 9.44,
+      "mean": 184.676,
+      "std": 32.778,
+      "max": 234,
+      "difference": 24.228
+    },
+    {
+      "index": 113,
+      "pts": 9.04,
+      "mean": 143.08,
+      "std": 71.127,
+      "max": 249,
+      "difference": 22.827
+    }
+  ],
+  "audioDBFSperHalfSecond": [
+    -20.824,
+    -19.526,
+    -17.992,
+    -17.663,
+    -18.944,
+    -23.408,
+    -22.165,
+    -16.508,
+    -25.46,
+    -18.157,
+    -19.101,
+    -23.071,
+    -18.036,
+    -19.747,
+    -22.203,
+    -20.262,
+    -25.368,
+    -21.845,
+    -18.58,
+    -19.533
+  ]
+}

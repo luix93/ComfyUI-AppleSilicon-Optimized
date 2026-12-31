@@ -1,0 +1,415 @@
+{
+  "1": {
+    "inputs": {
+      "unet_name": "wan_2.1_idv2v_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Load Diffusion Model",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "2": {
+    "inputs": {
+      "lora_name": "lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors",
+      "strength_model": 1,
+      "model": [
+        "1",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "Load LoRA",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "3": {
+    "inputs": {
+      "shift": 5,
+      "model": [
+        "2",
+        0
+      ]
+    },
+    "class_type": "ModelSamplingSD3",
+    "_meta": {
+      "title": "ModelSamplingSD3",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "4": {
+    "inputs": {
+      "clip_name": "umt5_xxl_int8_convrot.safetensors",
+      "type": "wan",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "Load CLIP",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "5": {
+    "inputs": {
+      "vae_name": "Wan2_1_VAE_bf16.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "6": {
+    "inputs": {
+      "text": "A mechanic in a dark blue work jacket glances towards the camera, same expression and gestures, inside a hangar at night. Deep blue moonlight outside the windows contrasts against warm amber work lights. Preserve the subject, camera movement, composition and performance from the source shot.",
+      "clip": [
+        "4",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP Text Encode (Positive Prompt)",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "7": {
+    "inputs": {
+      "text": "",
+      "clip": [
+        "4",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP Text Encode (Negative Prompt)",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "8": {
+    "inputs": {
+      "image": "M5-Demos/hangar-night.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Load Image",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "10": {
+    "inputs": {
+      "clip_name": "clip_vision_h.safetensors"
+    },
+    "class_type": "CLIPVisionLoader",
+    "_meta": {
+      "title": "Load CLIP Vision",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "11": {
+    "inputs": {
+      "crop": "none",
+      "clip_vision": [
+        "10",
+        0
+      ],
+      "image": [
+        "8",
+        0
+      ]
+    },
+    "class_type": "CLIPVisionEncode",
+    "_meta": {
+      "title": "CLIP Vision Encode",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "12": {
+    "inputs": {
+      "file": "M5-Demos/hangar.mp4"
+    },
+    "class_type": "LoadVideo",
+    "_meta": {
+      "title": "Load Video",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "13": {
+    "inputs": {
+      "video": [
+        "12",
+        0
+      ]
+    },
+    "class_type": "GetVideoComponents",
+    "_meta": {
+      "title": "Get Video Components",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "15": {
+    "inputs": {
+      "width": [
+        "25",
+        0
+      ],
+      "height": [
+        "26",
+        0
+      ],
+      "length": [
+        "27",
+        0
+      ],
+      "batch_size": 1,
+      "positive": [
+        "6",
+        0
+      ],
+      "negative": [
+        "7",
+        0
+      ],
+      "vae": [
+        "5",
+        0
+      ],
+      "clip_vision_output": [
+        "11",
+        0
+      ],
+      "start_image": [
+        "8",
+        0
+      ],
+      "ref_pad_image": [
+        "8",
+        0
+      ]
+    },
+    "class_type": "WanImageToVideo",
+    "_meta": {
+      "title": "WanImageToVideo",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "16": {
+    "inputs": {
+      "width": [
+        "25",
+        0
+      ],
+      "height": [
+        "26",
+        0
+      ],
+      "length": [
+        "27",
+        0
+      ],
+      "batch_size": 1,
+      "strength": 0.82,
+      "positive": [
+        "15",
+        0
+      ],
+      "negative": [
+        "15",
+        1
+      ],
+      "vae": [
+        "5",
+        0
+      ],
+      "control_video": [
+        "13",
+        0
+      ]
+    },
+    "class_type": "WanVaceToVideo",
+    "_meta": {
+      "title": "WanVaceToVideo",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "17": {
+    "inputs": {
+      "scheduler": "simple",
+      "steps": 4,
+      "denoise": 1,
+      "model": [
+        "28",
+        0
+      ]
+    },
+    "class_type": "BasicScheduler",
+    "_meta": {
+      "title": "BasicScheduler",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "18": {
+    "inputs": {
+      "sampler_name": "er_sde"
+    },
+    "class_type": "KSamplerSelect",
+    "_meta": {
+      "title": "KSamplerSelect",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "19": {
+    "inputs": {
+      "add_noise": true,
+      "noise_seed": 3,
+      "cfg": 1,
+      "model": [
+        "28",
+        0
+      ],
+      "positive": [
+        "16",
+        0
+      ],
+      "negative": [
+        "16",
+        1
+      ],
+      "sampler": [
+        "18",
+        0
+      ],
+      "sigmas": [
+        "17",
+        0
+      ],
+      "latent_image": [
+        "16",
+        2
+      ]
+    },
+    "class_type": "SamplerCustom",
+    "_meta": {
+      "title": "SamplerCustom",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "20": {
+    "inputs": {
+      "samples": [
+        "19",
+        0
+      ],
+      "vae": [
+        "5",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "21": {
+    "inputs": {
+      "fps": [
+        "13",
+        2
+      ],
+      "bit_depth": 8,
+      "color_space": "sRGB",
+      "chroma_subsampling": "auto",
+      "codec": "none",
+      "images": [
+        "20",
+        0
+      ]
+    },
+    "class_type": "CreateVideo",
+    "_meta": {
+      "title": "Create Video",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "22": {
+    "inputs": {
+      "filename_prefix": "M5-Tests/Wan-IDV2V-Dense",
+      "format": "auto",
+      "format.codec": "auto",
+      "codec": "auto",
+      "video": [
+        "21",
+        0
+      ]
+    },
+    "class_type": "SaveVideo",
+    "_meta": {
+      "title": "Save Video",
+      "cnr_id": "comfy-core",
+      "ver": "0.44.0"
+    }
+  },
+  "25": {
+    "inputs": {
+      "value": 832
+    },
+    "class_type": "PrimitiveInt",
+    "_meta": {
+      "title": "Width (px)"
+    }
+  },
+  "26": {
+    "inputs": {
+      "value": 480
+    },
+    "class_type": "PrimitiveInt",
+    "_meta": {
+      "title": "Height (px)"
+    }
+  },
+  "27": {
+    "inputs": {
+      "value": 81
+    },
+    "class_type": "PrimitiveInt",
+    "_meta": {
+      "title": "Length (frames)"
+    }
+  },
+  "28": {
+    "class_type": "AppleSiliconWanSimple",
+    "inputs": {
+      "model": [
+        "3",
+        0
+      ],
+      "attention": "Dense Metal · INT8"
+    },
+    "_meta": {
+      "title": "Wan Acceleration · Simple"
+    }
+  }
+}

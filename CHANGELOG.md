@@ -1,5 +1,98 @@
 # Release notes
 
+## December 31, 2026 — ComfyUI 0.50.0, workflow library and MAGI-2 UniPC2
+
+This update follows [`f142d3c` from December 20](https://github.com/luix93/ComfyUI-AppleSilicon-Optimized/commit/f142d3cc161a1738545486f6043ea57ead167a80).
+The December 29 and 30 entries below cover the model changes and fixes in the same update.
+
+- **Compatibility** was checked on ComfyUI [`507b5830`](https://github.com/Comfy-Org/ComfyUI/commit/507b58302b1a4c466d64be50aca5173c88c30da6),
+  25 commits after v0.50.0, with PyTorch 2.15.0, Kitchen 0.2.45, frontend 1.62.4 and Manager 4.8.
+  [Node and workflow checks](benchmarks/m5-ultra-comfy050-dec31.md) cover this build.
+  The [35-case timing pass](benchmarks/m5-ultra-comfy0500-dec29.md) used `cf82f2ac`.
+- **Five starter templates** now appear in the main pack. The [workflow guide](workflows/README.md)
+  links the visual comparisons and separate API exports. Scripts should read
+  `workflows/api/*.api.json`. The new selection includes only graphs with our custom nodes.
+  The earlier stock and external-only templates remain in the December 20 snapshot.
+- **H3 import fix** restores `res_multistep`, the simple 20-step schedule and 8-bit
+  video in the MotionCache and two Spectrum comparisons. New H3 Spark and
+  pi-H3 API examples match the starter graphs.
+- **Optional examples** start with four ComfyUI 0.50 and four MAGI-2 graphs.
+  Both installers accept `--only` and `--all-workflows`. Adding examples preserves existing workflows.
+- **MAGI-2 Sampler** now includes UniPC2 BH2 LogSNR and Shifted. Existing graphs keep Euler.
+  [Breakwater at 896 × 512](integrations/magi2/UNIPC.md) took 593.11 seconds with 16-step
+  Euler, 304.52 with eight-step LogSNR and 298.97 with eight-step Shifted. All used
+  seed 370 and Spark 12.5%. The solvers can change both picture and sound.
+
+## December 30, 2026 — Integrated pi-H3 1.5
+
+- Add [Apple Silicon · pi-H3 1.5](docs/pi-h3.md) and pi-H3 DWD Decode. Changing the step count selects the matching adapter and schedule. The Spark switch uses the tested 12.5% Metal preset.
+- Include 480p and 768p workflows, short desk examples and 20-step H3 comparisons. Earlier pi-H3 test graphs can still load without the separate extension.
+
+## December 30, 2026 — Longer H3 sequences
+
+- Raise the exact H3 query-cache limit from 65,536 to 131,072 packed tokens. Longer sequences continue to use PyTorch attention. [Byte comparisons and 15-second clip measurements](benchmarks/m5-ultra-h3-131k.md).
+
+## December 30, 2026 — INT8 Metal Dense Attention
+
+- Add an off-by-default ComfyUI setting for eligible calls on M5. Queued models inherit the submitting user's choice. Workflow controls can override it.
+- Quantize Krea 2 grouped KV heads once per group. Add wide-head attention for Ideogram 4 and 64-channel attention for SDXL. Route eligible MOSS and Fibo 2 calls through Dense Metal.
+- Add Wan and Tatami Simple controls. H3 Simple now includes Forecast Cache and a mode selector for downstream H3 LoRA stacks. Update examples 05, 06, 12, 13 and 15.
+- [High-resolution results and limits](benchmarks/m5-ultra-dense-default.md).
+
+## December 29, 2026 — ComfyUI 0.50 local models
+
+- Test 20 graphs and distribute the [seven custom-node examples](integrations/m5_comfy050/README.md) with matching API files, demo inputs, an offline installer and a [model list](integrations/m5_comfy050/models.md). [See the M5 Ultra results](benchmarks/m5-ultra-comfy050-models-dec29.md).
+- Add a workflow-local precision selector for Kandinsky ImageSR 2.0. Fast and stock math share a checkpoint.
+- Bound large MPS subquadratic attention tiles. This protects the fallback from silent errors in batched matrix products at long video lengths.
+- Keep SDForcer visibility and surface calculations in double precision on the CPU. Enable a checked parallel first-hit routine on compatible Macs.
+- Recognize drafter-only Muse-Glimmer checkpoints in the text memory policy. Add verified packed W3 products and 9–16-row verification for memory-constrained generation.
+- Add Tatami adapter controls, H3 Character Swap 1.5, Forecast Cache and Wan ID-V2V examples. Test SenseNova prompt expansion and Direct3D-V3 refinement with the core nodes.
+
+## December 29, 2026 — Spark Metal for MAGI-2
+
+- Add [per-workflow Spark attention](integrations/magi2/SPARK.md) to the separate
+  MAGI-2 companion. Each group of eight query heads shares one key order and
+  keeps its own routes, weighted summaries and learned sink.
+- Add the Breakwater and Canyon examples in **00 MAGI-2** as workflows 28 and 29.
+  Existing graphs keep their current behavior.
+
+## December 29, 2026 — Spark Metal for MiniMax H3
+
+- Add explicit experimental 12.5%, 20% and 10% choices to both H3 nodes.
+  Spark groups video tokens, quantizes selected tiles and summarizes the
+  remainder. The regular dense, SOL and VSA choices keep their defaults.
+- Add a [ready-to-load graph](workflows/h3_spark.json), an [API example](workflows/api/h3_spark.api.json),
+  [usage notes](docs/h3-acceleration.md#spark-metal-for-standard-h3-video) and
+  [measurements against archived controls](benchmarks/m5-ultra-h3-spark-dec29.md).
+
+## December 29, 2026 — MAGI-2 for the M5 Ultra
+
+- Add a [separate Mac integration](integrations/magi2/README.md) with the
+  streaming wrapper, opt-in Metal nodes, workflow library and offline installer.
+  The main pack's startup and other model routes are unchanged.
+- At 896 × 512, the [65-frame benchmark](benchmarks/m5-ultra-magi2-dec29.md)
+  went from 728.94 s to 567.08 s with matching BF16 results. The approximate
+  spatial 50% INT8 workflow took 363.61 s. Native and RIFE exports are separate.
+
+## December 29, 2026 — ComfyUI after v0.50.0
+
+- Tested ComfyUI `cf82f2ac` and Kitchen 0.2.45. The MOSS and FLUX.3
+  accelerators and the YuE2 rotary embedding path now accept the reviewed
+  sources. The MOSS 1248 × 832 issue workflow took 17.6 s warm with the
+  updated pack, down from 31.3 s when its fast path was off.
+- Preserve opaque alpha in LA and RGBA images on the new Lanczos path.
+  To reproduce earlier fixed-seed workflows, start ComfyUI with
+  `ASFP8_LANCZOS=pillow`. See [resize behavior](docs/numerics.md#lanczos-resizing).
+- Cover Qwen decode calls up to 16 rows. The wider calls use PyTorch
+  reductions where Metal alone changed the rounding.
+- Keep the core's gradient-safe operations during FLUX and MiniMax H3
+  training. Restore the optional MOSS FC1/SiTU fusion on text-only jobs.
+- Share compiled extensions across symlinks to the same checkout and
+  keep separate checkouts from recompiling each other's binaries. Flush
+  startup warnings when a version or source check disables a route.
+
+[Full regression and timing report](benchmarks/m5-ultra-comfy0500-dec29.md).
+
 ## December 20, 2026 — fixes from GitHub issues
 
 - **Fixed: H3 sparse attention ignored a ControlNet's pose** (issue #1). The H3 Fun

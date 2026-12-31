@@ -1,0 +1,12 @@
+reference_kind,workflow,mode,seed,size,frames,before_id,after_id,before_s,after_s,saved_s,speedup,reduction_pct,sampler_before_s,sampler_after_s,peak_before_GiB,peak_after_GiB,scope
+Mac BF16 vanilla,15,Full BF16,42,896x512,65,Control896,BF16-Round2-896,728.942,567.078,161.864,1.28544,22.205,715.521,552.866,189.7109,180.9976,Raw tensors and media match
+Mac BF16 vanilla,16,Spatial 50% INT8,42,896x512,65,Control896,Warrior-Shared50,728.942,363.612,365.33,2.00472,50.118,715.521,349.74,189.7109,181.6422,Approximate
+Mac BF16 vanilla,04,Dense INT8,42,896x512,65,Control896,warriorPackedDense896,728.942,424.21,304.732,1.71835,41.805,715.521,410.444,189.7109,185.4131,Approximate
+Mac BF16 vanilla,03,Spatial 37.5% INT8,42,896x512,65,Control896,warriorM5Detail896,728.942,363.26,365.682,2.00667,50.166,715.521,349.664,189.7109,185.3016,Approximate
+Mac BF16 vanilla,02,Spatial 12.5% INT8,42,896x512,65,Control896,warriorM5Spatial896,728.942,330.878,398.064,2.20305,54.608,715.521,317.508,189.7109,185.4045,Approximate
+Mac BF16 vanilla,12,Spatiotemporal 40% INT8,42,640x352,65,warriorNative640,warriorTemporalTuned640,354.472,222.716,131.756,1.59159,37.17,344.588,212.971,185.4419,183.2624,Approximate
+Mac BF16 vanilla,09,"Dense INT8, seed reset to 42",42,640x352,65,warriorNative640,warriorM5Dense640,354.472,235.424,119.048,1.50567,33.585,344.588,225.595,185.4419,183.7623,Approximate
+Earlier same preset,18,Full BF16,370,896x512,125,Published bf16,Breakwater-Round2,1410.217,1327.975,82.242,1.06193,5.832,1390.416,1308.05,177.8101,179.1813,Own original media match
+Earlier same preset,19,Dense INT8,370,896x512,125,Published dense,Breakwater-SharedDense,975.944,952.83,23.114,1.02426,2.368,956.02,932.358,179.5559,179.9126,Own original media match
+Earlier same preset,20,Spatial 50% INT8,370,896x512,125,Published spatial50,Breakwater-Shared50,813.098,783.524,29.574,1.03774,3.637,793.361,762.93,180.9466,182.1629,Own original media match
+Earlier same preset,21,Spatial 12.5% INT8,370,896x512,125,Published fast,Breakwater-Shared12,632.634,587.892,44.742,1.07611,7.072,612.954,567.623,180.806,181.2724,Own original media match

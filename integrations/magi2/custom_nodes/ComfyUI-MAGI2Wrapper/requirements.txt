@@ -1,0 +1,11 @@
+# Use the CUDA PyTorch installed by ComfyUI (2.8+).
+safetensors>=0.5
+pydantic>=2.8
+einops>=0.8
+numpy>=1.26
+Pillow>=10
+transformers>=5.17.0,<5.18
+Jinja2>=3.1
+psutil>=5.9
+huggingface_hub>=1.0
+gguf>=0.19.0,<0.20

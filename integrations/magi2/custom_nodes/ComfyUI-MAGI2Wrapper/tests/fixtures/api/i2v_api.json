@@ -1,0 +1,145 @@
+{
+  "1": {
+    "inputs": {
+      "experts_per_batch": 0,
+      "token_chunk": 0,
+      "prefetch": true,
+      "fast_grouped_mm": true,
+      "ram_cache_gb": -1,
+      "vram_cache_gb": -1
+    },
+    "class_type": "MAGI2BlockSwap",
+    "_meta": {
+      "title": "MAGI-2  ·  Memory settings"
+    }
+  },
+  "2": {
+    "inputs": {
+      "model": "MAGI-2-INT4-ConvRot",
+      "swap": [
+        "1",
+        0
+      ],
+      "keep_cache": false
+    },
+    "class_type": "MAGI2ModelLoader",
+    "_meta": {
+      "title": "MAGI-2  ·  Load transformer"
+    }
+  },
+  "3": {
+    "inputs": {
+      "text_encoder": "auto",
+      "prompt": "A continuous cinematic close-up of a female pilot in the open cockpit of a red biplane flying above a sea of clouds at sunset. The camera rides with the plane. Wind whips her yellow silk scarf and lifts loose curls around her face. She glances toward the camera, breaks into a delighted smile and says clearly in English, \"You should see the view from up here.\" Then she looks back toward the horizon. The plane banks gently as glowing clouds drift behind her. Warm sunlight skims her cheek. Her voice is close and clear above the steady low rumble of a propeller engine and the rush of wind. No music, no captions."
+    },
+    "class_type": "MAGI2TextEncode",
+    "_meta": {
+      "title": "MAGI-2  ·  Describe motion and sound"
+    }
+  },
+  "8": {
+    "inputs": {
+      "image": "aviator.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Choose your first frame"
+    }
+  },
+  "9": {
+    "inputs": {
+      "vae": "Wan2.2_VAE.pth",
+      "width": 640,
+      "height": 352,
+      "image": [
+        "8",
+        0
+      ]
+    },
+    "class_type": "MAGI2EncodeFrame",
+    "_meta": {
+      "title": "MAGI-2  ·  Encode first frame"
+    }
+  },
+  "4": {
+    "inputs": {
+      "width": 640,
+      "height": 352,
+      "seconds": 5.0,
+      "fps": 12.5,
+      "steps": 16,
+      "seed": 2026,
+      "model": [
+        "2",
+        0
+      ],
+      "text": [
+        "3",
+        0
+      ],
+      "first_frame": [
+        "9",
+        0
+      ]
+    },
+    "class_type": "MAGI2Sampler",
+    "_meta": {
+      "title": "MAGI-2  ·  Sample video and audio"
+    }
+  },
+  "5": {
+    "inputs": {
+      "video_decoder": "turbo_vae",
+      "audio_decoder": "ear_vae.pyt",
+      "tile_size": 256,
+      "samples": [
+        "4",
+        0
+      ]
+    },
+    "class_type": "MAGI2Decode",
+    "_meta": {
+      "title": "MAGI-2  ·  Decode picture and sound"
+    }
+  },
+  "6": {
+    "inputs": {
+      "fps": [
+        "5",
+        2
+      ],
+      "bit_depth": "auto",
+      "color_space": "sRGB",
+      "chroma_subsampling": "auto",
+      "codec": "none",
+      "images": [
+        "5",
+        0
+      ],
+      "audio": [
+        "5",
+        1
+      ]
+    },
+    "class_type": "CreateVideo",
+    "_meta": {
+      "title": "Combine frames and audio"
+    }
+  },
+  "7": {
+    "inputs": {
+      "filename_prefix": "video/MAGI-2/i2v",
+      "format": "mp4",
+      "format.codec": "auto",
+      "codec": "auto",
+      "video": [
+        "6",
+        0
+      ]
+    },
+    "class_type": "SaveVideo",
+    "_meta": {
+      "title": "Preview and save MP4"
+    }
+  }
+}

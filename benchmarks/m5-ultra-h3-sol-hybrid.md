@@ -145,7 +145,7 @@ other approximation options are also off. This is separate from the older
 `torch.mps.compile_shader`; other Apple Silicon generations retain the
 existing BF16 and exact routes.
 
-An API workflow is in `workflows/h3_sol_hybrid.api.json`.
+An API workflow is in `workflows/api/h3_sol_hybrid.api.json`.
 
 ## Latent upscaler
 
@@ -205,7 +205,7 @@ The node's admission checks, per-block command completion and bounded CPU
 cache remain in place for larger requests. A five-second 2× VAE decode was
 not timed here; the five-second numbers above are the upscaler alone.
 
-An API example is in `workflows/h3_latent_upscale.api.json`. It uses the same
+An API example is in `workflows/api/h3_latent_upscale.api.json`. It uses the same
 one-second source workflow and outputs 1728×960; it does not insert a second
 high-resolution diffusion pass.
 

@@ -33,6 +33,9 @@ _LLAMA_SHAS = {
     # ComfyUI v0.48.2: KV-cache storage/cast contexts, saved generation state and explicit
     # layer taps reading the raw last layer; Attention, RMSNorm and RoPE unchanged.
     '376e68fb7bae293aeb1a15bc83e4eaee31dbf70c69040ac75c21c40158749670',
+    # v0.50.0 moves VerifyTree and changes the cache and generation code.
+    # Attention, RMSNorm, the rotary functions and frequency generation are unchanged.
+    'cf1a04a16bf83667a7f2944d2f20b50cd4c5b5021e883c3235419c7acb25cb4a',
 }
 _EAGER_SHA = '630a3d287bf602046935086f9d43eb6db2ec4971913a1cb3fb35bae6ea4ac9ee'
 _library = None

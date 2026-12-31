@@ -79,7 +79,7 @@ def module():
         print(f"[sol_ext] cpp_extension unavailable: {e!r}")
         return None
 
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.path.dirname(os.path.realpath(__file__))
     src = os.path.join(here, "sol_attn.mm")
     build_dir = os.path.join(_NOSPACE_ROOT, "sol_ext")
     os.makedirs(build_dir, exist_ok=True)

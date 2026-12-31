@@ -22,6 +22,13 @@ test("preparation leaves connected widgets and unknown controls intact", () => {
     assert.deepEqual(node.size,[450,170]);
 });
 
+test("the optional adapter selector follows the five legacy widgets", () => {
+    const node = {widgets:[{name:"adapter_mode",value:"fast_runtime"}]};
+    prepareQuickNode(node);
+    assert.equal(node.widgets[0].label,"Downstream LoRA mode");
+    assert.equal(node.widgets[0].value,"fast_runtime");
+});
+
 test("old Fast graphs and subgraphs migrate only to protected", () => {
     const legacy = () => ({type:"AppleSiliconH3QuickAcceleration", widgets_values:["Off","Off","Fast · experimental",false]});
     const graph={nodes:[legacy(),{type:"OtherNode",widgets_values:["Off","Off","Fast · experimental"]}],definitions:{subgraphs:[{nodes:[legacy()]}]}};

@@ -1,0 +1,13 @@
+{
+  "device": "Apple M5 Ultra",
+  "torch": "2.15.0",
+  "selector": true,
+  "analytical": true,
+  "topk_per_head": true,
+  "group_order": true,
+  "dense_suffix": true,
+  "replay_equal": true,
+  "fused_vs_external_sink_rel": 0.0016234837239608169,
+  "vs_fp32_sparse_rel": 0.00824800319969654,
+  "lse_mae": 0.002211274579167366
+}

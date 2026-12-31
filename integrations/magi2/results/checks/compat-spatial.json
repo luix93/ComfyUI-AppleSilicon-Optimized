@@ -1,0 +1,136 @@
+{
+  "metadata": {
+    "device": "Apple M5 Ultra",
+    "os": "27.0.1",
+    "torch": "2.15.0",
+    "rev": "d0f2af8b66b20da4baa50644c0cd3f887a2eae2e"
+  },
+  "args": {
+    "layers": [
+      2,
+      0
+    ],
+    "name": "compat-spatial"
+  },
+  "results": [
+    {
+      "layer": 2,
+      "mode": "plain",
+      "spatial": false,
+      "spatial_calls": [],
+      "words": 758538240,
+      "diff": 0,
+      "old_ms": 1179.1136669926345,
+      "new_ms": 1027.5821248069406
+    },
+    {
+      "layer": 2,
+      "mode": "revised",
+      "spatial": false,
+      "spatial_calls": [],
+      "words": 758538240,
+      "diff": 0,
+      "old_ms": 924.0359580144286,
+      "new_ms": 866.5664170403033
+    },
+    {
+      "layer": 2,
+      "mode": "dense",
+      "spatial": false,
+      "spatial_calls": [],
+      "words": 758538240,
+      "diff": 0,
+      "old_ms": 573.1840000953525,
+      "new_ms": 584.5580829773098
+    },
+    {
+      "layer": 2,
+      "mode": "spatial12",
+      "spatial": true,
+      "spatial_calls": [
+        [
+          30464,
+          0.125
+        ],
+        [
+          30464,
+          0.125
+        ]
+      ],
+      "words": 758538240,
+      "diff": 0,
+      "old_ms": 424.8937498778105,
+      "new_ms": 410.58754082769156
+    },
+    {
+      "layer": 2,
+      "mode": "spatial50",
+      "spatial": true,
+      "spatial_calls": [
+        [
+          30464,
+          0.5
+        ],
+        [
+          30464,
+          0.5
+        ]
+      ],
+      "words": 758538240,
+      "diff": 0,
+      "old_ms": 495.8628751337528,
+      "new_ms": 496.3724589906633
+    },
+    {
+      "layer": 0,
+      "mode": "plain",
+      "spatial": false,
+      "spatial_calls": [],
+      "words": 758538240,
+      "diff": 0,
+      "old_ms": 809.5721250865608,
+      "new_ms": 679.8977500293404
+    },
+    {
+      "layer": 0,
+      "mode": "revised",
+      "spatial": false,
+      "spatial_calls": [],
+      "words": 758538240,
+      "diff": 0,
+      "old_ms": 558.0252918880433,
+      "new_ms": 558.9592908509076
+    },
+    {
+      "layer": 0,
+      "mode": "dense",
+      "spatial": false,
+      "spatial_calls": [],
+      "words": 758538240,
+      "diff": 0,
+      "old_ms": 404.62591615505517,
+      "new_ms": 405.4902500938624
+    },
+    {
+      "layer": 0,
+      "mode": "spatial12",
+      "spatial": false,
+      "spatial_calls": [],
+      "words": 758538240,
+      "diff": 0,
+      "old_ms": 401.6987909562886,
+      "new_ms": 400.5675830412656
+    },
+    {
+      "layer": 0,
+      "mode": "spatial50",
+      "spatial": false,
+      "spatial_calls": [],
+      "words": 758538240,
+      "diff": 0,
+      "old_ms": 401.65704186074436,
+      "new_ms": 402.1614158991724
+    }
+  ],
+  "guards": true
+}

@@ -1,0 +1,51 @@
+{
+  "initial": 220.36,
+  "minFreeIncludingFiles": 38.32,
+  "compressionGrowthGiB": 0.0,
+  "stageStarts": {
+    "3": 0.178,
+    "1": 5.567,
+    "11": 5.568,
+    "12": 5.571,
+    "13": 5.586,
+    "2": 5.589,
+    "4": 5.75,
+    "5": 578.59,
+    "6": 592.141,
+    "7": 592.142
+  },
+  "layerWaitS": [
+    5.47,
+    0.3,
+    0.31,
+    0.3,
+    0.31,
+    0.3,
+    0.3,
+    0.3,
+    0.3,
+    0.31,
+    0.33,
+    0.31,
+    0.3,
+    0.3,
+    0.3,
+    0.3
+  ],
+  "trace": "ec51f71bfe0c14408851832c56c90b7431b1450b5c07f0936bdcaa51d70368ef",
+  "graph": "b3282be4c1856cdd9da3317c9992cb19a6a2ba11cf0c9dcaced1ede04377b23b",
+  "weights": "MAGI-2-INT4-ConvRot",
+  "rank": 64,
+  "density": 0.125,
+  "cacheRequestGiB": 150,
+  "torch": "2.15.0",
+  "core": "0.50.0",
+  "source": {
+    "custom_nodes/MAGI2MacSpark/planner.py": "b06b06c6d558a771f2a3bd71db2a93e5ddff85f9367a12d6292dcd1787432472",
+    "custom_nodes/MAGI2MacSpark/partition.metal": "d763bc147b4fbcf58d4c96add2ffedc3b33e86fe225bb1d89168637757f5b171",
+    "custom_nodes/MAGI2MacSpark/backend.py": "d8b489cb3016d77128afb0bf605b3f0b63e27f52dcd29972aa81c8cc6199527d",
+    "custom_nodes/MAGI2MacSpark/shader.py": "0222fc548bf010401dc57a29d7a2fdb4b0cb69694da33898bfa091e1b3139a9c",
+    "custom_nodes/MAGI2MacSpark/__init__.py": "ffcea345bd04decb518d890fb7314a578e62f443daf962e11863ec71a132de2c",
+    "custom_nodes/MAGI2MacSpark/route.metal": "434cd96dd97a11c0972ea93f545f2b8372c69dad5e41501a64bbab484b085222"
+  }
+}

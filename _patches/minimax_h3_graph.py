@@ -15,6 +15,8 @@ from typing import Any, Callable
 
 import torch
 
+from ._common import inference_only
+
 
 TAG = "[AppleSilicon-Optimized/h3_graph]"
 
@@ -73,7 +75,7 @@ def rewrite_final_layer(
     state = {"dead": False, "announced": False}
 
     def rewritten(self, x, t_emb, video_seg, audio_seg):
-        if (state["dead"] or not isinstance(x, torch.Tensor)
+        if (state["dead"] or not inference_only() or not isinstance(x, torch.Tensor)
                 or x.device.type != "mps" or x.dtype != torch.bfloat16
                 or x.dim() != 2 or not x.is_contiguous()):
             return original(self, x, t_emb, video_seg, audio_seg)

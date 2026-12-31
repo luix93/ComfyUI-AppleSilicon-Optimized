@@ -1,0 +1,1087 @@
+{
+  "id": "bc5fc6ea-3d2a-5a05-87e3-bb7d5707af9b",
+  "revision": 0,
+  "last_node_id": 17,
+  "last_link_id": 18,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "SaveVideo",
+      "pos": [
+        1940,
+        355
+      ],
+      "size": [
+        338,
+        390
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "properties": {},
+      "inputs": [
+        {
+          "localized_name": "video",
+          "name": "video",
+          "type": "VIDEO",
+          "link": 1
+        },
+        {
+          "localized_name": "filename_prefix",
+          "name": "filename_prefix",
+          "type": "STRING",
+          "widget": {
+            "name": "filename_prefix"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "format",
+          "name": "format",
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "format"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "codec",
+          "name": "format.codec",
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "format.codec"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "codec",
+          "name": "codec",
+          "shape": 7,
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "codec"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "video",
+          "name": "video",
+          "type": "VIDEO",
+          "links": null
+        }
+      ],
+      "title": "Save  ·  pi-H3 video",
+      "widgets_values": [
+        "saltflat-480-pi2-spark",
+        "auto",
+        "auto",
+        "auto"
+      ],
+      "widgets_values_named": {
+        "filename_prefix": "saltflat-480-pi2-spark",
+        "format": "auto",
+        "format.codec": "auto",
+        "codec": "auto"
+      },
+      "color": "#293644",
+      "bgcolor": "#19232f"
+    },
+    {
+      "id": 2,
+      "type": "VAELoader",
+      "pos": [
+        0,
+        440
+      ],
+      "size": [
+        410,
+        105
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VAELoader"
+      },
+      "inputs": [
+        {
+          "localized_name": "vae_name",
+          "name": "vae_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "vae_name"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "VAE",
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            17
+          ]
+        }
+      ],
+      "title": "Video VAE",
+      "widgets_values": [
+        "minimax_h3_video_vae_fp16.safetensors"
+      ],
+      "widgets_values_named": {
+        "vae_name": "minimax_h3_video_vae_fp16.safetensors"
+      },
+      "color": "#293644",
+      "bgcolor": "#19232f"
+    },
+    {
+      "id": 3,
+      "type": "VAELoader",
+      "pos": [
+        0,
+        640
+      ],
+      "size": [
+        410,
+        105
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VAELoader"
+      },
+      "inputs": [
+        {
+          "localized_name": "vae_name",
+          "name": "vae_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "vae_name"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "VAE",
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            3
+          ]
+        }
+      ],
+      "title": "Audio VAE",
+      "widgets_values": [
+        "minimax_h3_audio_vae_fp32.safetensors"
+      ],
+      "widgets_values_named": {
+        "vae_name": "minimax_h3_audio_vae_fp32.safetensors"
+      },
+      "color": "#293644",
+      "bgcolor": "#19232f"
+    },
+    {
+      "id": 4,
+      "type": "VAEDecodeAudio",
+      "pos": [
+        1630,
+        222
+      ],
+      "size": [
+        255,
+        115
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VAEDecodeAudio"
+      },
+      "inputs": [
+        {
+          "localized_name": "samples",
+          "name": "samples",
+          "type": "LATENT",
+          "link": 2
+        },
+        {
+          "localized_name": "vae",
+          "name": "vae",
+          "type": "VAE",
+          "link": 3
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "AUDIO",
+          "name": "AUDIO",
+          "type": "AUDIO",
+          "links": [
+            15
+          ]
+        }
+      ],
+      "title": "Decode audio",
+      "color": "#293644",
+      "bgcolor": "#19232f"
+    },
+    {
+      "id": 5,
+      "type": "AppleSiliconPiH3Decode",
+      "pos": [
+        1630,
+        0
+      ],
+      "size": [
+        255,
+        115
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "AppleSiliconPiH3Decode"
+      },
+      "inputs": [
+        {
+          "localized_name": "samples",
+          "name": "samples",
+          "type": "LATENT",
+          "link": 4
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "IMAGE",
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            14
+          ]
+        }
+      ],
+      "title": "pi-H3  ·  DWD Decode",
+      "color": "#293644",
+      "bgcolor": "#19232f"
+    },
+    {
+      "id": 6,
+      "type": "KSamplerSelect",
+      "pos": [
+        970,
+        420
+      ],
+      "size": [
+        270,
+        105
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "KSamplerSelect"
+      },
+      "inputs": [
+        {
+          "localized_name": "sampler_name",
+          "name": "sampler_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "sampler_name"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "SAMPLER",
+          "name": "SAMPLER",
+          "type": "SAMPLER",
+          "links": [
+            9
+          ]
+        }
+      ],
+      "title": "Sampler",
+      "widgets_values": [
+        "euler"
+      ],
+      "widgets_values_named": {
+        "sampler_name": "euler"
+      },
+      "color": "#293644",
+      "bgcolor": "#19232f"
+    },
+    {
+      "id": 8,
+      "type": "SamplerCustomAdvanced",
+      "pos": [
+        1290,
+        0
+      ],
+      "size": [
+        290,
+        174
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "SamplerCustomAdvanced"
+      },
+      "inputs": [
+        {
+          "localized_name": "noise",
+          "name": "noise",
+          "type": "NOISE",
+          "link": 7
+        },
+        {
+          "localized_name": "guider",
+          "name": "guider",
+          "type": "GUIDER",
+          "link": 8
+        },
+        {
+          "localized_name": "sampler",
+          "name": "sampler",
+          "type": "SAMPLER",
+          "link": 9
+        },
+        {
+          "localized_name": "sigmas",
+          "name": "sigmas",
+          "type": "SIGMAS",
+          "link": 10
+        },
+        {
+          "localized_name": "latent_image",
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 11
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "output",
+          "name": "output",
+          "type": "LATENT",
+          "links": [
+            2,
+            4
+          ]
+        },
+        {
+          "localized_name": "denoised_output",
+          "name": "denoised_output",
+          "type": "LATENT",
+          "links": null
+        }
+      ],
+      "title": "Sample video and audio",
+      "color": "#293644",
+      "bgcolor": "#19232f"
+    },
+    {
+      "id": 9,
+      "type": "BasicGuider",
+      "pos": [
+        970,
+        0
+      ],
+      "size": [
+        270,
+        102
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BasicGuider"
+      },
+      "inputs": [
+        {
+          "localized_name": "model",
+          "name": "model",
+          "type": "MODEL",
+          "link": 12
+        },
+        {
+          "localized_name": "conditioning",
+          "name": "conditioning",
+          "type": "CONDITIONING",
+          "link": 13
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "GUIDER",
+          "name": "GUIDER",
+          "type": "GUIDER",
+          "links": [
+            8
+          ]
+        }
+      ],
+      "title": "Guidance",
+      "color": "#293644",
+      "bgcolor": "#19232f"
+    },
+    {
+      "id": 10,
+      "type": "UNETLoader",
+      "pos": [
+        0,
+        0
+      ],
+      "size": [
+        410,
+        128
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "UNETLoader"
+      },
+      "inputs": [
+        {
+          "localized_name": "unet_name",
+          "name": "unet_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "unet_name"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "weight_dtype",
+          "name": "weight_dtype",
+          "type": "COMBO",
+          "widget": {
+            "name": "weight_dtype"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "MODEL",
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            18
+          ]
+        }
+      ],
+      "title": "H3  ·  INT8 video model",
+      "widgets_values": [
+        "Minimax-H3/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        "default"
+      ],
+      "widgets_values_named": {
+        "unet_name": "Minimax-H3/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        "weight_dtype": "default"
+      },
+      "color": "#293644",
+      "bgcolor": "#19232f"
+    },
+    {
+      "id": 11,
+      "type": "CLIPLoader",
+      "pos": [
+        0,
+        210
+      ],
+      "size": [
+        410,
+        144
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "CLIPLoader"
+      },
+      "inputs": [
+        {
+          "localized_name": "clip_name",
+          "name": "clip_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "clip_name"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "type",
+          "name": "type",
+          "type": "COMBO",
+          "widget": {
+            "name": "type"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "device",
+          "name": "device",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "device"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "CLIP",
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            16
+          ]
+        }
+      ],
+      "title": "Text encoder  ·  Qwen3-VL",
+      "widgets_values": [
+        "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+        "minimax",
+        "default"
+      ],
+      "widgets_values_named": {
+        "clip_name": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+        "type": "minimax",
+        "device": "default"
+      },
+      "color": "#293644",
+      "bgcolor": "#19232f"
+    },
+    {
+      "id": 12,
+      "type": "RandomNoise",
+      "pos": [
+        970,
+        210
+      ],
+      "size": [
+        270,
+        114
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "RandomNoise"
+      },
+      "inputs": [
+        {
+          "localized_name": "noise_seed",
+          "name": "noise_seed",
+          "type": "INT",
+          "widget": {
+            "name": "noise_seed"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "NOISE",
+          "name": "NOISE",
+          "type": "NOISE",
+          "links": [
+            7
+          ]
+        }
+      ],
+      "title": "Noise  ·  fixed seed",
+      "widgets_values": [
+        812764035,
+        "fixed"
+      ],
+      "widgets_values_named": {
+        "noise_seed": 812764035,
+        "control_after_generate": "fixed"
+      },
+      "color": "#293644",
+      "bgcolor": "#19232f"
+    },
+    {
+      "id": 13,
+      "type": "CreateVideo",
+      "pos": [
+        1940,
+        0
+      ],
+      "size": [
+        338,
+        242
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "CreateVideo"
+      },
+      "inputs": [
+        {
+          "localized_name": "images",
+          "name": "images",
+          "type": "IMAGE",
+          "link": 14
+        },
+        {
+          "localized_name": "fps",
+          "name": "fps",
+          "type": "FLOAT",
+          "widget": {
+            "name": "fps"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "audio",
+          "name": "audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 15
+        },
+        {
+          "localized_name": "bit_depth",
+          "name": "bit_depth",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "bit_depth"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "color_space",
+          "name": "color_space",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "color_space"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "chroma_subsampling",
+          "name": "chroma_subsampling",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "chroma_subsampling"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "codec",
+          "name": "codec",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "codec"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "VIDEO",
+          "name": "VIDEO",
+          "type": "VIDEO",
+          "links": [
+            1
+          ]
+        }
+      ],
+      "title": "Join video and audio",
+      "widgets_values": [
+        24.0,
+        8,
+        "sRGB",
+        "auto",
+        "none"
+      ],
+      "widgets_values_named": {
+        "fps": 24.0,
+        "bit_depth": 8,
+        "color_space": "sRGB",
+        "chroma_subsampling": "auto",
+        "codec": "none"
+      },
+      "color": "#293644",
+      "bgcolor": "#19232f"
+    },
+    {
+      "id": 14,
+      "type": "MiniMaxH3ImageToVideo",
+      "pos": [
+        480,
+        255
+      ],
+      "size": [
+        450,
+        640
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MiniMaxH3ImageToVideo"
+      },
+      "inputs": [
+        {
+          "localized_name": "clip",
+          "name": "clip",
+          "type": "CLIP",
+          "link": 16
+        },
+        {
+          "localized_name": "vae",
+          "name": "vae",
+          "type": "VAE",
+          "link": 17
+        },
+        {
+          "localized_name": "prompt",
+          "name": "prompt",
+          "type": "STRING",
+          "widget": {
+            "name": "prompt"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "width",
+          "name": "width",
+          "type": "INT",
+          "widget": {
+            "name": "width"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "height",
+          "name": "height",
+          "type": "INT",
+          "widget": {
+            "name": "height"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "length",
+          "name": "length",
+          "type": "INT",
+          "widget": {
+            "name": "length"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "first_frame",
+          "name": "first_frame",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "localized_name": "last_frame",
+          "name": "last_frame",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "positive",
+          "name": "positive",
+          "type": "CONDITIONING",
+          "links": [
+            13
+          ]
+        },
+        {
+          "localized_name": "LATENT",
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            11
+          ]
+        }
+      ],
+      "title": "Your turn  ·  864 × 480   /   24 fps",
+      "widgets_values": [
+        "integrated_multimodal_description: [Shot 1] Live-action cinematic fantasy comedy. A low wide tracking shot at dawn on a flooded salt flat. Peach sunlight streaks across ankle-deep blue water. A huge living crab with a glossy cobalt shell and two broad claws towers over a lone human fighter. Rook (S1), a wiry man in his thirties with short curly black hair, a black moustache and a bright red quilted jacket, sprints from left to right, gripping a long wooden mallet in both hands. The camera races alongside him. Each boot kicks up a fan of backlit spray. He plants his feet and swings the mallet down hard onto the crab's shell. The mallet bounces straight back. Rook loses his balance and lands on his backside with a huge splash. The crab stands perfectly unharmed and slowly blinks.\n[Shot 2] At 00:05.500, cut to a steady eye-level medium two-shot in the same dawn light. Rook sits dripping wet on the left. Tess (S2), a broad-shouldered woman in her forties with a shaved head and a mustard yellow waterproof coat, stands on the right, arms folded. The giant blue crab looms out of focus behind them. Rook looks up at Tess, points back at the crab with his thumb and says in a breathless, deadpan male voice, his mouth clearly visible: <d>[English] I softened him up. Tess, you deal with it.</d> Tess silently raises one eyebrow. Hold on her unimpressed face for the last beat.\n\noverall_soundscape: Open air, soft wind across shallow water. Rapid splashing footfalls, a fast whoosh and a single hollow wooden knock on the hard shell, then a loud splash as Rook falls. Water drips in the sudden quiet. Rook's close, clear English line is the only speech. A tiny click of crab claws punctuates the silence.\n\nnon_diegetic_music: None.",
+        864,
+        480,
+        243
+      ],
+      "widgets_values_named": {
+        "prompt": "integrated_multimodal_description: [Shot 1] Live-action cinematic fantasy comedy. A low wide tracking shot at dawn on a flooded salt flat. Peach sunlight streaks across ankle-deep blue water. A huge living crab with a glossy cobalt shell and two broad claws towers over a lone human fighter. Rook (S1), a wiry man in his thirties with short curly black hair, a black moustache and a bright red quilted jacket, sprints from left to right, gripping a long wooden mallet in both hands. The camera races alongside him. Each boot kicks up a fan of backlit spray. He plants his feet and swings the mallet down hard onto the crab's shell. The mallet bounces straight back. Rook loses his balance and lands on his backside with a huge splash. The crab stands perfectly unharmed and slowly blinks.\n[Shot 2] At 00:05.500, cut to a steady eye-level medium two-shot in the same dawn light. Rook sits dripping wet on the left. Tess (S2), a broad-shouldered woman in her forties with a shaved head and a mustard yellow waterproof coat, stands on the right, arms folded. The giant blue crab looms out of focus behind them. Rook looks up at Tess, points back at the crab with his thumb and says in a breathless, deadpan male voice, his mouth clearly visible: <d>[English] I softened him up. Tess, you deal with it.</d> Tess silently raises one eyebrow. Hold on her unimpressed face for the last beat.\n\noverall_soundscape: Open air, soft wind across shallow water. Rapid splashing footfalls, a fast whoosh and a single hollow wooden knock on the hard shell, then a loud splash as Rook falls. Water drips in the sudden quiet. Rook's close, clear English line is the only speech. A tiny click of crab claws punctuates the silence.\n\nnon_diegetic_music: None.",
+        "width": 864,
+        "height": 480,
+        "length": 243
+      },
+      "color": "#243f56",
+      "bgcolor": "#19232f"
+    },
+    {
+      "id": 16,
+      "type": "Note",
+      "pos": [
+        1290,
+        450
+      ],
+      "size": [
+        595,
+        295
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "properties": {},
+      "inputs": [],
+      "outputs": [],
+      "title": "pi-H3 1.5  ·  Step and Spark controls",
+      "widgets_values": [
+        "Choose 4 or 2 steps on the green pi-H3 node. It selects the matching adapter, timing shifts and schedule. Leave Euler selected.\n\nSpark Metal uses the 12.5% preset on eligible M5 calls. It can change picture and sound. At 2 steps both calls stay dense, so leave Spark off for speed.\n\n243 frames at 24 fps  ·  seed 812764035\nWatch the mallet rebound, splash and dialogue across the cut.\n\nDWD supplies the video frames. Keep the two VAE loaders connected for H3 conditioning and audio."
+      ],
+      "widgets_values_named": {
+        "text": "Choose 4 or 2 steps on the green pi-H3 node. It selects the matching adapter, timing shifts and schedule. Leave Euler selected.\n\nSpark Metal uses the 12.5% preset on eligible M5 calls. It can change picture and sound. At 2 steps both calls stay dense, so leave Spark off for speed.\n\n243 frames at 24 fps  ·  seed 812764035\nWatch the mallet rebound, splash and dialogue across the cut.\n\nDWD supplies the video frames. Keep the two VAE loaders connected for H3 conditioning and audio."
+      },
+      "color": "#234540",
+      "bgcolor": "#172c2b"
+    },
+    {
+      "id": 17,
+      "type": "AppleSiliconPiH3",
+      "pos": [
+        480,
+        0
+      ],
+      "size": [
+        450,
+        172
+      ],
+      "flags": {},
+      "mode": 0,
+      "title": "Apple Silicon  ·  pi-H3 1.5",
+      "properties": {
+        "Node name for S&R": "AppleSiliconPiH3"
+      },
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 18
+        },
+        {
+          "name": "steps",
+          "type": "COMBO",
+          "widget": {
+            "name": "steps"
+          },
+          "link": null
+        },
+        {
+          "name": "spark",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "spark"
+          },
+          "link": null
+        },
+        {
+          "name": "log_activity",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "log_activity"
+          },
+          "link": null,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            12
+          ]
+        },
+        {
+          "name": "sigmas",
+          "type": "SIGMAS",
+          "links": [
+            10
+          ]
+        }
+      ],
+      "color": "#17483e",
+      "bgcolor": "#122e29",
+      "order": 7,
+      "widgets_values": [
+        "2",
+        true,
+        true
+      ],
+      "widgets_values_named": {
+        "steps": "2",
+        "spark": true,
+        "log_activity": true
+      }
+    }
+  ],
+  "links": [
+    [
+      1,
+      13,
+      0,
+      1,
+      0,
+      "VIDEO"
+    ],
+    [
+      2,
+      8,
+      0,
+      4,
+      0,
+      "LATENT"
+    ],
+    [
+      3,
+      3,
+      0,
+      4,
+      1,
+      "VAE"
+    ],
+    [
+      4,
+      8,
+      0,
+      5,
+      0,
+      "LATENT"
+    ],
+    [
+      7,
+      12,
+      0,
+      8,
+      0,
+      "NOISE"
+    ],
+    [
+      8,
+      9,
+      0,
+      8,
+      1,
+      "GUIDER"
+    ],
+    [
+      9,
+      6,
+      0,
+      8,
+      2,
+      "SAMPLER"
+    ],
+    [
+      10,
+      17,
+      1,
+      8,
+      3,
+      "SIGMAS"
+    ],
+    [
+      11,
+      14,
+      1,
+      8,
+      4,
+      "LATENT"
+    ],
+    [
+      12,
+      17,
+      0,
+      9,
+      0,
+      "MODEL"
+    ],
+    [
+      13,
+      14,
+      0,
+      9,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      14,
+      5,
+      0,
+      13,
+      0,
+      "IMAGE"
+    ],
+    [
+      15,
+      4,
+      0,
+      13,
+      2,
+      "AUDIO"
+    ],
+    [
+      16,
+      11,
+      0,
+      14,
+      0,
+      "CLIP"
+    ],
+    [
+      17,
+      2,
+      0,
+      14,
+      1,
+      "VAE"
+    ],
+    [
+      18,
+      10,
+      0,
+      17,
+      0,
+      "MODEL"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.62,
+      "offset": [
+        120,
+        240
+      ]
+    }
+  },
+  "version": 0.4
+}

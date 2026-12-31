@@ -27,19 +27,26 @@ references to the original dispatch targets.
 
 Requires mtlflashattn (patch #5) for route 1; without it, route 1 stays on the
 default path and only the masked-safety route is active. Non-MPS tensors always
-take the original path. Kill switch: ASFP8_ATTN_ROUTER=0/unset (opt-in).
+take the original path. The stock subquadratic fallback also limits score
+tiles on MPS to avoid silent errors in large batched matrix products.
+ASFP8_SUBQUAD_GUARD=0 disables this guard only. Kill switch: ASFP8_ATTN_ROUTER=0/unset (opt-in).
 """
 
+import functools
+import inspect
+import math
 import os
 import sys
 
 import torch
 
 from . import torch_attention
+from ._common import comfy_training
 
 TAG = "[AppleSilicon-Optimized/attn_router]"
 DENSE_BACKEND_KEY = "asfp8_dense_attention_backend"
 DENSE_BACKEND_NAME_KEY = "asfp8_dense_attention_backend_name"
+AUTO_INT8_KEY = "asfp8_dense_metal_auto"
 
 _installed = False
 _default = None        # optimized_attention as chosen by ComfyUI at startup
@@ -256,13 +263,24 @@ def _bmm_attention(q, k, v, heads, scale=None, skip_reshape=False,
     return out
 
 
+def automatic_int8(options):
+    """Keep fallback calls from explicit, protected and tiled policies untouched."""
+    return (options is not None and options.get(AUTO_INT8_KEY) is True
+            and not options.get("torus") and "asfp8_h3_sparse" not in options
+            and DENSE_BACKEND_KEY not in options and "optimized_attention_override" not in options
+            and not stock_default.get() and not pytorch_default.get() and not comfy_training())
+
+
 def _router_tensors(q, k, v, heads, mask=None, attn_precision=None,
                     skip_reshape=False, skip_output_reshape=False, **kwargs):
     if q.device.type != "mps":
         return _default(q, k, v, heads, mask=mask, attn_precision=attn_precision,
                         skip_reshape=skip_reshape,
                         skip_output_reshape=skip_output_reshape, **kwargs)
-    if stock_default.get():
+    # ComfyUI's wrapper handles training hooks and excludes low-precision
+    # checkpoint preferences while training, including during no_grad steps.
+    if stock_default.get() or comfy_training() or (
+            torch.is_grad_enabled() and any(getattr(t, "requires_grad", False) for t in (q, k, v, mask))):
         fn = _default if mask is None else _default_masked
         return fn(q, k, v, heads, mask=mask, attn_precision=attn_precision,
                   skip_reshape=skip_reshape,
@@ -305,6 +323,14 @@ def _router_tensors(q, k, v, heads, mask=None, attn_precision=None,
                         attn_precision=attn_precision, skip_reshape=skip_reshape,
                         skip_output_reshape=skip_output_reshape,
                         _inside_attn_wrapper=True, **kwargs)
+    if mask is None and automatic_int8(_topts) and "_inside_attn_wrapper" not in kwargs:
+        from . import int8_attention_mps
+        out = int8_attention_mps.try_auto(
+            q, k, v, heads, attn_precision=attn_precision,
+            skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+        if out is not None:
+            _route_log("dense_metal_auto", q, k, heads, mask, attn_precision, skip_reshape)
+            return out
     if torch_attention.supports(q, k, v, heads, mask, attn_precision, skip_reshape):
         _route_log("pytorch214", q, k, heads, mask, attn_precision, skip_reshape)
         return torch_attention.attention(
@@ -456,6 +482,7 @@ def workflow_attention(q, k, v, heads, **kwargs):
     if isinstance(topts, dict) and "optimized_attention_override" in topts:
         stripped = dict(topts)
         stripped.pop("optimized_attention_override", None)
+        stripped.pop(AUTO_INT8_KEY, None)
         kwargs = dict(kwargs)
         kwargs["transformer_options"] = stripped
     kwargs.pop("_inside_attn_wrapper", None)
@@ -525,6 +552,8 @@ def dense_without_override(comfy_fn, q, k, v, heads, **kwargs):
     if isinstance(topts, dict) and "optimized_attention_override" in topts:
         stripped = dict(topts)
         stripped.pop("optimized_attention_override", None)
+        # A declined Spark, SOL or third-party call keeps its protected fallback.
+        stripped.pop(AUTO_INT8_KEY, None)
         kwargs = dict(kwargs)
         kwargs["transformer_options"] = stripped
     # `_inside_attn_wrapper` is wrap_attn's re-entry guard. It is set on the
@@ -591,6 +620,60 @@ def _prepare_backend():
     return True
 
 
+def _mps_query_rows(query, key_t, rows, kv_rows, min_kv_rows):
+    """Bound each batched probability tile, keeping independent query rows together."""
+    if query.device.type != "mps":
+        return rows
+    bh, q, _ = query.shape
+    k = key_t.shape[-1]
+    if not (bh and k and q) or rows <= 0:
+        return rows
+    # Match the effective key slice used by efficient_dot_product_attention.
+    # Only the query slice changes, never the number of keys in a softmax.
+    width = min(k, max(kv_rows or math.isqrt(k), min_kv_rows or 0))
+    per_row = bh * width
+    # On MPS the final bmm(probs, value) can silently wrap a batch offset
+    # above 2**32 elements. Keep the entire operand below that boundary.
+    if min(rows, q) * per_row < 1 << 32:
+        return rows
+    limit = ((1 << 32) - 1) // per_row
+    if not limit:
+        raise RuntimeError("MPS subquadratic attention exceeds 32-bit indexing even for one query row")
+    return 1 << (limit.bit_length() - 1)
+
+
+def _guard_subquad(attention, subquad):
+    """Wrap the stock ComfyUI helper and its imported alias exactly once."""
+    if os.environ.get("ASFP8_SUBQUAD_GUARD", "1") == "0":
+        return False
+    original = getattr(subquad, "efficient_dot_product_attention", None)
+    if (original is None or getattr(original, "_asfp8_mps_rows", False)
+            or getattr(attention, "efficient_dot_product_attention", None) is not original):
+        return False
+    try:
+        params = inspect.signature(original).parameters
+    except (TypeError, ValueError):
+        return False
+    if (tuple(params)[:6] != ("query", "key_t", "value", "query_chunk_size",
+                              "kv_chunk_size", "kv_chunk_size_min")
+            or params["query_chunk_size"].default != 1024
+            or params["kv_chunk_size"].default is not None
+            or params["kv_chunk_size_min"].default is not None):
+        return False
+
+    @functools.wraps(original)
+    def bounded(query, key_t, value, query_chunk_size=1024, kv_chunk_size=None,
+                kv_chunk_size_min=None, *args, **kwargs):
+        rows = _mps_query_rows(query, key_t, query_chunk_size, kv_chunk_size, kv_chunk_size_min)
+        return original(query, key_t, value, rows, kv_chunk_size, kv_chunk_size_min,
+                        *args, **kwargs)
+
+    bounded._asfp8_mps_rows = True
+    attention.efficient_dot_product_attention = bounded
+    subquad.efficient_dot_product_attention = bounded
+    return True
+
+
 def install():
     global _installed
     if _installed:
@@ -606,6 +689,15 @@ def install():
         return
 
     import comfy.ldm.modules.attention as A
+
+    # A missing/different upstream helper must not disable the other routes.
+    try:
+        from comfy.ldm.modules import sub_quadratic_attention
+    except ImportError:
+        pass
+    else:
+        if _guard_subquad(A, sub_quadratic_attention):
+            print(f"{TAG} MPS subquadratic score tile guard enabled.")
 
     # Rebind the dispatcher names, then sweep already-imported model modules
     # that captured the original objects with `from ... import optimized_attention`.

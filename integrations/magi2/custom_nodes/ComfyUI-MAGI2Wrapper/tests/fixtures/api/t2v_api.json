@@ -1,0 +1,117 @@
+{
+  "1": {
+    "inputs": {
+      "experts_per_batch": 0,
+      "token_chunk": 0,
+      "prefetch": true,
+      "fast_grouped_mm": true,
+      "ram_cache_gb": -1,
+      "vram_cache_gb": -1
+    },
+    "class_type": "MAGI2BlockSwap",
+    "_meta": {
+      "title": "MAGI-2  ·  Memory settings"
+    }
+  },
+  "2": {
+    "inputs": {
+      "model": "MAGI-2-INT4-ConvRot",
+      "swap": [
+        "1",
+        0
+      ],
+      "keep_cache": false
+    },
+    "class_type": "MAGI2ModelLoader",
+    "_meta": {
+      "title": "MAGI-2  ·  Load transformer"
+    }
+  },
+  "3": {
+    "inputs": {
+      "text_encoder": "auto",
+      "prompt": "A red fox walks from left to right across fresh snow at the edge of a pine forest. The camera tracks alongside at the height of its eyes in one continuous shot. Low morning sunlight catches the orange guard hairs on its back. Each paw sinks into the snow and lifts a little spray of powder. Dark pine trunks slide past in the background. Natural wildlife photography. A faint breeze moves through the pines, with a soft crunch in time with each footfall. No music or speech."
+    },
+    "class_type": "MAGI2TextEncode",
+    "_meta": {
+      "title": "MAGI-2  ·  Describe motion and sound"
+    }
+  },
+  "4": {
+    "inputs": {
+      "width": 640,
+      "height": 352,
+      "seconds": 5.0,
+      "fps": 12.5,
+      "steps": 16,
+      "seed": 42,
+      "model": [
+        "2",
+        0
+      ],
+      "text": [
+        "3",
+        0
+      ]
+    },
+    "class_type": "MAGI2Sampler",
+    "_meta": {
+      "title": "MAGI-2  ·  Sample video and audio"
+    }
+  },
+  "5": {
+    "inputs": {
+      "video_decoder": "turbo_vae",
+      "audio_decoder": "ear_vae.pyt",
+      "tile_size": 256,
+      "samples": [
+        "4",
+        0
+      ]
+    },
+    "class_type": "MAGI2Decode",
+    "_meta": {
+      "title": "MAGI-2  ·  Decode picture and sound"
+    }
+  },
+  "6": {
+    "inputs": {
+      "fps": [
+        "5",
+        2
+      ],
+      "bit_depth": "auto",
+      "color_space": "sRGB",
+      "chroma_subsampling": "auto",
+      "codec": "none",
+      "images": [
+        "5",
+        0
+      ],
+      "audio": [
+        "5",
+        1
+      ]
+    },
+    "class_type": "CreateVideo",
+    "_meta": {
+      "title": "Combine frames and audio"
+    }
+  },
+  "7": {
+    "inputs": {
+      "filename_prefix": "video/MAGI-2/t2v",
+      "format": "mp4",
+      "format.codec": "auto",
+      "codec": "auto",
+      "video": [
+        "6",
+        0
+      ]
+    },
+    "class_type": "SaveVideo",
+    "_meta": {
+      "title": "Preview and save MP4"
+    }
+  }
+}

@@ -207,6 +207,16 @@
       "source_hash_manifest": "benchmarks/data/kitchen-0238-reference.json",
       "limitations": "D128 BF16 unmasked M5 prototype; CUDA byte equivalence unverified; disabled by default",
       "additional_reference": "Metal MPP tiling follows the existing CCV-derived H3 shader, CCV 6a611be1aab6470ae279115ae4eaf7e01bc87135, Copyright (c) 2010 Liu Liu"
+    },
+    {
+      "name": "ComfyUI-piFlow 1.4.4",
+      "repository": "https://github.com/Lakonik/ComfyUI-piFlow",
+      "use": "pi-H3 DWD and Sol heads, scheduler and native adapter loading in _patches/pi_h3",
+      "notices": [
+        "third_party/ComfyUI-piFlow-Apache-2.0.txt"
+      ],
+      "source_revision": "d36494a309254a44c175b558abc7cd0719e78082",
+      "license_audited_revision": "d36494a309254a44c175b558abc7cd0719e78082"
     }
   ],
   "notice_sha256": {
@@ -230,7 +240,8 @@
     "third_party/cider-MIT.txt": "7d994878588893d8ef05414ba9c654c83c7a5566334249718d232f2496b149b0",
     "third_party/h3-latent-upscaler-MIT.txt": "fde072f9b4addf4e4737dc3ef89b8353bbecb5e44221b47ebbbd73faad7aef7a",
     "third_party/h3.c-MIT.txt": "663e51edcd9a3a8f858018ce6924ad2895a24c269c26c39ad75325bcd0f7e5bc",
-    "third_party/original-FP8-MIT.txt": "c45670909e49ffccbbd898d02ff36efae672c7272c1e89d3573bd6526276aa06"
+    "third_party/original-FP8-MIT.txt": "c45670909e49ffccbbd898d02ff36efae672c7272c1e89d3573bd6526276aa06",
+    "third_party/ComfyUI-piFlow-Apache-2.0.txt": "886ffd8ae8f056b55f011ab5d927ff9cc56a7fa5574eab2d0dbab5c4edaba935"
   },
   "vendor_manifest": "_patches/_vendor/manifest.json",
   "runtime_origins": "_patches/h3_runtime/ORIGINS.json",

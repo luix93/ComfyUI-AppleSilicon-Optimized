@@ -496,6 +496,18 @@ class _RunStats:
     # ends. These accumulate asynchronously and are read exactly once.
     selected_blocks: torch.Tensor | None = None
     total_blocks: int = 0
+    spark_degenerate: torch.Tensor | None = None
+
+    def add_spark_status(self, info: torch.Tensor) -> None:
+        # A failed Cholesky on a degenerate head retains identity grouping.
+        count = (info != 0).sum(dtype=torch.int32)
+        self.spark_degenerate = count if self.spark_degenerate is None else self.spark_degenerate + count
+
+    def spark_metrics(self) -> tuple[float, int]:
+        if self.selected_blocks is None or self.spark_degenerate is None or not self.total_blocks:
+            return 0.0, 0
+        totals = torch.stack((self.selected_blocks, self.spark_degenerate.float())).tolist()
+        return totals[0] / self.total_blocks, int(totals[1])
 
     def add_selected(self, selected: torch.Tensor, total: int) -> None:
         """Accumulate a device-side count of selected blocks. Never syncs."""
@@ -584,10 +596,15 @@ class H3SparseHolder:
         self.block_size = int(block_size)
         self.verbose = bool(verbose)
         self.temporal_taps = int(temporal_taps)
-        if backend not in ("bf16", "int8", "int8_hybrid", *DENSE_QUANT_BACKENDS):
-            raise ValueError("H3 attention backend must be bf16, int8, dense_int8, dense_floatpv, dense_int8_v2, dense_int8_v3 or int8_hybrid")
+        if backend not in ("bf16", "int8", "int8_hybrid", "spark", *DENSE_QUANT_BACKENDS):
+            raise ValueError("H3 attention backend must be bf16, int8, dense_int8, dense_floatpv, dense_int8_v2, dense_int8_v3, int8_hybrid or spark")
         if backend in ("int8", "int8_hybrid", *DENSE_QUANT_BACKENDS) and (self.router != ROUTER_DIAG64 or mode not in ("corrected", "dense_reference")):
             raise ValueError("INT8 SOL supports diag64 corrected/dense_reference modes only")
+        if backend == "spark":
+            if self.router != ROUTER_DIAG64 or mode not in ("corrected", "dense_reference"):
+                raise ValueError("Spark requires standard 64-row blocks and corrected or dense_reference mode")
+            self.min_sequence_tokens = max(12288, self.min_sequence_tokens)
+            self.router = "spark_reblock"
         self.backend = backend
         self.dense_layers = parse_dense_layers(dense_layers)
         if window_mode not in ("sigma_percent", "step_fraction"):
@@ -604,6 +621,7 @@ class H3SparseHolder:
         self.core_block: int | None = None
         self.prefix_rows: int | None = None
         self.target_rows: int | None = None
+        self.video_grid: tuple[int, int, int] | None = None
         self.audio_rows: int | None = None
         if not math.isfinite(topk_ratio) or not 0 <= topk_ratio < 1:
             raise ValueError("topk_ratio must be zero or in (0, 1)")
@@ -611,8 +629,10 @@ class H3SparseHolder:
         # fraction serialized. Dense retains every key and must ignore it.
         if backend in DENSE_QUANT_BACKENDS:
             topk_ratio = 0.0
-        if topk_ratio and backend not in ("int8", "int8_hybrid"):
-            raise ValueError("Top-k requires the INT8 SOL backend")
+        if backend == "spark":
+            topk_ratio = topk_ratio or 0.20
+        if topk_ratio and backend not in ("int8", "int8_hybrid", "spark"):
+            raise ValueError("Top-k requires the INT8 SOL backend or Spark")
         if approximate_references and backend not in ("int8", "int8_hybrid", *DENSE_QUANT_BACKENDS):
             raise ValueError("Reference approximation requires SOL INT8, hybrid or dense quantized attention")
         self.approximate_references = bool(approximate_references)
@@ -664,6 +684,7 @@ class H3SparseHolder:
         self.core_block = None
         self.sigma = sigma
         self.target_rows = None
+        self.video_grid = None
         self.audio_rows = None
         self.rows_per_frame = None
         self.prefix_rows = None
@@ -679,6 +700,9 @@ class H3SparseHolder:
         if video_rows > 0 and audio_rows > 0:
             self.target_rows = int(video_rows + audio_rows)
             self.audio_rows = int(audio_rows)
+            if (self.backend == "spark" and video.shape[0] == audio.shape[0] == 1
+                    and audio.shape[-2] == 2):
+                self.video_grid = (int(video.shape[-3]), int(patch_h), int(patch_w))
             # one latent frame's worth of packed rows — the stride between a
             # token and its co-located token in the next frame
             self.rows_per_frame = int(patch_h * patch_w)
@@ -715,6 +739,14 @@ class H3SparseHolder:
 
     def summary(self) -> str:
         stats = self.stats
+        if self.backend == "spark":
+            density, degenerate = stats.spark_metrics()
+            return (f"Spark Metal (experimental) backend=spark mode={self.mode} rank=32 "
+                    f"video_budget={self.topk_ratio:.1%} evaluations={stats.evaluations} "
+                    f"attention_calls={stats.calls} routed={stats.routed_calls} "
+                    f"sparse={stats.sparse_calls} dense={stats.dense_calls} "
+                    f"individual_tile_pairs={density:.2%} identity_fallback_heads={degenerate} "
+                    f"dense_reasons={','.join(sorted(stats.reasons)) or 'none'}")
         # The ONE synchronization of the whole run.
         density = stats.mean_density()
         # `routed` is the honest "did the router engage" counter: in
@@ -772,6 +804,23 @@ def _eligible(holder: H3SparseHolder, q, k, v, kwargs) -> str | None:
         return "short_sequence"
     if not holder.in_sparse_window():
         return "protected_steps"
+    if holder.backend == "spark":
+        from . import h3_spark_mps
+        if (q.dtype != torch.bfloat16 or dim != 128 or q.shape[1] != 56 or
+                k.device != q.device or v.device != q.device):
+            return "spark_unsupported_qkv"
+        if k.requires_grad or v.requires_grad:
+            return "training_tensor"
+        if (kwargs.get("is_causal") or kwargs.get("attn_mask") is not None
+                or kwargs.get("enable_gqa") or kwargs.get("dropout_p")):
+            return "spark_attention_options"
+        scale = kwargs.get("scale")
+        if scale is not None and (type(scale) not in (int, float) or not math.isfinite(scale) or scale <= 0):
+            return "spark_scale"
+        reason = h3_spark_mps.layout_reason(
+            kwargs.get("transformer_options"), holder.video_grid, holder.audio_rows, seq)
+        if reason:
+            return reason
     if q.device.type != "mps":
         return "not_mps"
     return None
@@ -812,6 +861,8 @@ def sparse_attention_override(comfy_fn, q, k, v, heads, **kwargs):
 
     holder.stats.calls += 1
     reason = _eligible(holder, q, k, v, kwargs)
+    if reason is None and holder.backend == "spark" and heads != 56:
+        reason = "spark_head_count"
     if reason == "not_main_sequence":
         # Token-refiner attention: shorter than the packed target streams. Not a
         # DiT block, so it must not advance the block counter — otherwise a run
@@ -1147,6 +1198,21 @@ def _run_sparse(holder: H3SparseHolder, q, k, v, scale):
     slots). The counts are NEVER read here — the caller accumulates them and one
     synchronization at the end of the run turns them into a density.
     """
+    if holder.backend == "spark":
+        from . import h3_sol_mps, h3_spark_mps
+        try:
+            if holder.stats.routed_calls == 0:
+                h3_spark_mps.check_workspace(q.shape[2], q.shape[1], holder.memory_budget_gib)
+                h3_spark_mps.verify_device()
+            out, selected, total = h3_spark_mps.attention(
+                q, k, v, video_start=_video_row_start(holder, q.shape[2]),
+                grid=holder.video_grid, topk_ratio=holder.topk_ratio, scale=scale,
+                memory_budget_gib=holder.memory_budget_gib, _status=holder.stats.add_spark_status)
+            return out[0], selected, total
+        except h3_sol_mps.WorkspaceBudgetExceeded as exc:
+            raise _SparseBudgetExceeded(str(exc)) from exc
+        except (RuntimeError, ValueError, OSError, SyntaxError, TypeError) as exc:
+            raise _SparseUnavailable(str(exc)[:300]) from exc
     if holder.backend in DENSE_QUANT_BACKENDS:
         return _run_dense_int8(holder,q,k,v,scale)
     if holder.backend in ("int8", "int8_hybrid"):
@@ -1233,10 +1299,11 @@ def h3_sparse_sample_wrapper(executor, *args, **kwargs):
                 first, stop, count = active.step_range
                 logging.info("%s sampler-step window [%d, %d) of %d (zero-based)",
                              TAG, first, stop, count)
+            threshold = "" if active.backend == "spark" else f" tau={active.tau:.3g}"
             logging.info(
-                "%s enabled router=%s backend=%s mode=%s tau=%.3g window=%.2f..%.2f "
+                "%s enabled router=%s backend=%s mode=%s%s window=%.2f..%.2f "
                 "dense_leading=%d min_seq=%d block=%d temporal_taps=%d dense_layers=%s topk_ratio=%.3g approximate_references=%s",
-                TAG, active.router, active.backend, active.mode, active.tau, active.start_percent,
+                TAG, active.router, active.backend, active.mode, threshold, active.start_percent,
                 active.end_percent, active.dense_leading_blocks,
                 active.min_sequence_tokens, active.block_size, active.temporal_taps,
                 sorted(active.dense_layers),
@@ -1244,13 +1311,18 @@ def h3_sparse_sample_wrapper(executor, *args, **kwargs):
             )
         return executor(*args, **kwargs)
     finally:
+        # Even a failed device read while producing diagnostics must not
+        # leave the short-lived override attached to the guider.
+        guider.model_options = original_options
         if active is not None:
             stats = active.stats
             ref_note = (f"; reference/guide approximation {stats.reference_approximation_calls}/{stats.calls} calls, text/audio rows protected"
                         if active.approximate_references else "")
             if stats.patch_block_calls:
                 ref_note += f"; {stats.patch_block_calls} model-patch block calls (ControlNet) kept exact"
-            if stats.calls and not active.verbose:
+            if active.backend == "spark" and not active.verbose:
+                logging.info("%s %s%s", TAG, active.summary(), ref_note)
+            elif stats.calls and not active.verbose:
                 if active.backend in DENSE_QUANT_BACKENDS:
                     label = {"dense_floatpv": "dense INT8 QK / BF16 PV", "dense_int8_v2": "dense INT8 v2", "dense_int8_v3": "dense INT8 v3"}.get(active.backend, "dense INT8")
                     logging.info("MiniMax H3 %s - %d/%d attention calls quantized (speedup not measured)%s", label, stats.sparse_calls,stats.calls,ref_note)
@@ -1267,7 +1339,6 @@ def h3_sparse_sample_wrapper(executor, *args, **kwargs):
                     logging.info("%s %s", TAG, line)
             active.stats = _RunStats()
             active.oracle.clear()
-        guider.model_options = original_options
 
 
 def apply_h3_sparse(
@@ -1309,7 +1380,17 @@ def apply_h3_sparse(
         memory_budget_gib=memory_budget_gib, topk_ratio=topk_ratio,
         approximate_references=approximate_references,
     )
-    if backend in ("int8", "int8_hybrid"):
+    if backend == "spark":
+        from . import h3_sol_mps, h3_spark_mps
+        if not h3_sol_mps.supported():
+            raise ValueError("H3 Spark requires an M5 GPU and torch.mps.compile_shader")
+        if (type(diffusion_model).__name__ != "MiniMaxH3Model" or len(blocks) != H3_BLOCK_COUNT
+                or any(getattr(getattr(b, "attn", None), "to_gate_compress", None) is not None
+                       for b in blocks)):
+            raise ValueError("Spark requires the standard 50-block H3 video model without VSA gates")
+        if h3_spark_mps.incompatible(model.model_options.get("transformer_options", {})):
+            raise ValueError("H3 Spark requires cache, token reduction and other DiT patches to be off")
+    elif backend in ("int8", "int8_hybrid"):
         from . import h3_sol_mps
         if not h3_sol_mps.supported():
             raise ValueError("H3 INT8 SOL requires an M5 GPU and torch.mps.compile_shader")

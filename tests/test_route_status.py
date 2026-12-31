@@ -35,11 +35,12 @@ def test_the_startup_block_names_each_route_and_its_reason(monkeypatch):
     assert printed[0].startswith("[AppleSilicon-Optimized] 2 fast routes are off on ComfyUI 0.45.0")
     assert "  MOSS INT8 FFN route: comfy/ops.py differs" in printed[1]
     assert "  YuE2 RoPE fusion: comfy/text_encoders/llama.py differs" in printed[2]
-    assert "tested on ComfyUI 0.49.1 (0.47.1 and 0.48.2 also pass" in printed[-1]
+    assert "tested on ComfyUI 0.50.0 (0.47.1, 0.48.2 and 0.49.1 also pass" in printed[-1]
 
 
-def test_a_checked_core_gets_no_update_advice(monkeypatch):
-    monkeypatch.setattr(route_status, "comfyui_version", lambda: route_status.ACCEPTED_COMFYUI[0])
+@pytest.mark.parametrize("version", route_status.ACCEPTED_COMFYUI)
+def test_a_checked_core_gets_no_update_advice(monkeypatch, version):
+    monkeypatch.setattr(route_status, "comfyui_version", lambda: version)
     route_status.stand_down("Flux.3 fast route", "Comfy Kitchen 9.9.9 is not a checked version")
     lines = route_status.lines()
     assert lines[0].startswith("1 fast route is off")
@@ -64,7 +65,7 @@ def test_a_guard_evaluated_after_startup_logs_on_its_own(caplog):
 
 def test_the_latest_checked_core_is_the_one_the_readme_names():
     readme = (ROOT / "README.md").read_text()
-    assert f"Latest core check: ComfyUI v{route_status.TESTED_COMFYUI}" in readme
+    assert f"Latest core check on ComfyUI v{route_status.TESTED_COMFYUI}" in readme
 
 
 @pytest.mark.parametrize("module", [

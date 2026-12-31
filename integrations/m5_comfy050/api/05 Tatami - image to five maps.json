@@ -1,0 +1,660 @@
+{
+  "49": {
+    "class_type": "AppleSiliconTatamiSimple",
+    "inputs": {
+      "model": [
+        "53",
+        0
+      ],
+      "mode": "Runtime · fast",
+      "basecolor": "Use main mode",
+      "roughness": "Use main mode",
+      "ao": "Use main mode",
+      "height": "Use main mode",
+      "normal": "Use main mode"
+    },
+    "_meta": {
+      "title": "Tatami Acceleration · Simple"
+    }
+  },
+  "50": {
+    "inputs": {
+      "conditioning_name": "marigold_v2_albedo_conditioning.safetensors"
+    },
+    "class_type": "ConditioningLoader",
+    "_meta": {
+      "title": "Load Conditioning"
+    }
+  },
+  "51": {
+    "inputs": {
+      "vae_name": "marigold_v2_albedo_vae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE"
+    }
+  },
+  "52": {
+    "inputs": {
+      "unet_name": "qwen_image_edit_2509_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Load Diffusion Model"
+    }
+  },
+  "53": {
+    "inputs": {
+      "shift": 1.73,
+      "sampling": "img_to_img_velocity",
+      "model": [
+        "54",
+        0
+      ]
+    },
+    "class_type": "ModelSamplingAuraFlow",
+    "_meta": {
+      "title": "ModelSamplingAuraFlow"
+    }
+  },
+  "54": {
+    "inputs": {
+      "tile_x": true,
+      "tile_y": true,
+      "model": [
+        "52",
+        0
+      ]
+    },
+    "class_type": "SeamlessTiling",
+    "_meta": {
+      "title": "Seamless Tiling"
+    }
+  },
+  "56": {
+    "inputs": {
+      "model": [
+        "49",
+        1
+      ],
+      "conditioning": [
+        "50",
+        0
+      ]
+    },
+    "class_type": "BasicGuider",
+    "_meta": {
+      "title": "Basic Guider"
+    }
+  },
+  "57": {
+    "inputs": {},
+    "class_type": "DisableNoise",
+    "_meta": {
+      "title": "DisableNoise"
+    }
+  },
+  "58": {
+    "inputs": {
+      "sampler_name": "euler"
+    },
+    "class_type": "KSamplerSelect",
+    "_meta": {
+      "title": "KSamplerSelect"
+    }
+  },
+  "59": {
+    "inputs": {
+      "model": [
+        "49",
+        0
+      ],
+      "conditioning": [
+        "50",
+        0
+      ]
+    },
+    "class_type": "BasicGuider",
+    "_meta": {
+      "title": "Basic Guider"
+    }
+  },
+  "60": {
+    "inputs": {
+      "sigmas": "0.5, 0"
+    },
+    "class_type": "ManualSigmas",
+    "_meta": {
+      "title": "ManualSigmas"
+    }
+  },
+  "62": {
+    "inputs": {
+      "noise": [
+        "57",
+        0
+      ],
+      "guider": [
+        "56",
+        0
+      ],
+      "sampler": [
+        "58",
+        0
+      ],
+      "sigmas": [
+        "60",
+        0
+      ],
+      "latent_image": [
+        "101",
+        0
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "SamplerCustomAdvanced"
+    }
+  },
+  "63": {
+    "inputs": {
+      "noise": [
+        "57",
+        0
+      ],
+      "guider": [
+        "59",
+        0
+      ],
+      "sampler": [
+        "58",
+        0
+      ],
+      "sigmas": [
+        "60",
+        0
+      ],
+      "latent_image": [
+        "101",
+        0
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "SamplerCustomAdvanced"
+    }
+  },
+  "66": {
+    "inputs": {
+      "filename_prefix": "M5-Tests/Tatami/Image-Runtime/tatami_roughness",
+      "format": "png",
+      "format.bit_depth": "8-bit",
+      "format.input_color_space": "sRGB",
+      "format.channels": "grayscale (1 channel)",
+      "images": [
+        "103",
+        0
+      ]
+    },
+    "class_type": "SaveImageAdvanced",
+    "_meta": {
+      "title": "Save Image (Advanced)"
+    }
+  },
+  "67": {
+    "inputs": {
+      "prediction": "albedo",
+      "image": [
+        "102",
+        0
+      ]
+    },
+    "class_type": "MarigoldV2PostProcess",
+    "_meta": {
+      "title": "Marigold V2 Post-Process"
+    }
+  },
+  "69": {
+    "inputs": {
+      "filename_prefix": "M5-Tests/Tatami/Image-Runtime/tatami_basecolor",
+      "format": "png",
+      "format.bit_depth": "8-bit",
+      "format.input_color_space": "sRGB",
+      "format.channels": "auto",
+      "images": [
+        "67",
+        0
+      ]
+    },
+    "class_type": "SaveImageAdvanced",
+    "_meta": {
+      "title": "Save Image (Advanced)"
+    }
+  },
+  "71": {
+    "inputs": {
+      "conditioning_name": "marigold_v2_depth_conditioning.safetensors"
+    },
+    "class_type": "ConditioningLoader",
+    "_meta": {
+      "title": "Load Conditioning"
+    }
+  },
+  "72": {
+    "inputs": {
+      "vae_name": "marigold_v2_depth_log_stage2_vae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE"
+    }
+  },
+  "73": {
+    "inputs": {
+      "model": [
+        "49",
+        2
+      ],
+      "conditioning": [
+        "71",
+        0
+      ]
+    },
+    "class_type": "BasicGuider",
+    "_meta": {
+      "title": "Basic Guider"
+    }
+  },
+  "74": {
+    "inputs": {
+      "noise": [
+        "57",
+        0
+      ],
+      "guider": [
+        "73",
+        0
+      ],
+      "sampler": [
+        "58",
+        0
+      ],
+      "sigmas": [
+        "60",
+        0
+      ],
+      "latent_image": [
+        "105",
+        0
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "SamplerCustomAdvanced"
+    }
+  },
+  "75": {
+    "inputs": {
+      "model": [
+        "49",
+        3
+      ],
+      "conditioning": [
+        "71",
+        0
+      ]
+    },
+    "class_type": "BasicGuider",
+    "_meta": {
+      "title": "Basic Guider"
+    }
+  },
+  "78": {
+    "inputs": {
+      "noise": [
+        "57",
+        0
+      ],
+      "guider": [
+        "75",
+        0
+      ],
+      "sampler": [
+        "58",
+        0
+      ],
+      "sigmas": [
+        "60",
+        0
+      ],
+      "latent_image": [
+        "105",
+        0
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "SamplerCustomAdvanced"
+    }
+  },
+  "79": {
+    "inputs": {
+      "filename_prefix": "M5-Tests/Tatami/Image-Runtime/tatami_ao",
+      "format": "png",
+      "format.bit_depth": "8-bit",
+      "format.input_color_space": "sRGB",
+      "format.channels": "grayscale (1 channel)",
+      "images": [
+        "107",
+        0
+      ]
+    },
+    "class_type": "SaveImageAdvanced",
+    "_meta": {
+      "title": "Save Image (Advanced)"
+    }
+  },
+  "81": {
+    "inputs": {
+      "prediction": "depth",
+      "image": [
+        "106",
+        0
+      ]
+    },
+    "class_type": "MarigoldV2PostProcess",
+    "_meta": {
+      "title": "Marigold V2 Post-Process"
+    }
+  },
+  "82": {
+    "inputs": {
+      "filename_prefix": "M5-Tests/Tatami/Image-Runtime/tatami_height",
+      "format": "png",
+      "format.bit_depth": "16-bit",
+      "format.input_color_space": "sRGB",
+      "format.channels": "grayscale (1 channel)",
+      "images": [
+        "81",
+        0
+      ]
+    },
+    "class_type": "SaveImageAdvanced",
+    "_meta": {
+      "title": "Save Image (Advanced)"
+    }
+  },
+  "84": {
+    "inputs": {
+      "conditioning_name": "marigold_v2_normals_conditioning.safetensors"
+    },
+    "class_type": "ConditioningLoader",
+    "_meta": {
+      "title": "Load Conditioning"
+    }
+  },
+  "85": {
+    "inputs": {
+      "vae_name": "marigold_v2_normals_vae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE"
+    }
+  },
+  "86": {
+    "inputs": {
+      "model": [
+        "49",
+        4
+      ],
+      "conditioning": [
+        "84",
+        0
+      ]
+    },
+    "class_type": "BasicGuider",
+    "_meta": {
+      "title": "Basic Guider"
+    }
+  },
+  "88": {
+    "inputs": {
+      "noise": [
+        "57",
+        0
+      ],
+      "guider": [
+        "86",
+        0
+      ],
+      "sampler": [
+        "58",
+        0
+      ],
+      "sigmas": [
+        "60",
+        0
+      ],
+      "latent_image": [
+        "109",
+        0
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "SamplerCustomAdvanced"
+    }
+  },
+  "90": {
+    "inputs": {
+      "prediction": "normals",
+      "image": [
+        "110",
+        0
+      ]
+    },
+    "class_type": "MarigoldV2PostProcess",
+    "_meta": {
+      "title": "Marigold V2 Post-Process"
+    }
+  },
+  "91": {
+    "inputs": {
+      "filename_prefix": "M5-Tests/Tatami/Image-Runtime/tatami_normal",
+      "format": "png",
+      "format.bit_depth": "8-bit",
+      "format.input_color_space": "sRGB",
+      "format.channels": "auto",
+      "images": [
+        "90",
+        0
+      ]
+    },
+    "class_type": "SaveImageAdvanced",
+    "_meta": {
+      "title": "Save Image (Advanced)"
+    }
+  },
+  "99": {
+    "inputs": {
+      "image": "M5-Demos/brick.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Load Image"
+    }
+  },
+  "100": {
+    "inputs": {
+      "tile_x": true,
+      "tile_y": true,
+      "vae": [
+        "51",
+        0
+      ]
+    },
+    "class_type": "SeamlessTilingVAE",
+    "_meta": {
+      "title": "Seamless Tiling (VAE)"
+    }
+  },
+  "101": {
+    "inputs": {
+      "pixels": [
+        "99",
+        0
+      ],
+      "vae": [
+        "100",
+        0
+      ]
+    },
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "VAE Encode"
+    }
+  },
+  "102": {
+    "inputs": {
+      "samples": [
+        "63",
+        0
+      ],
+      "vae": [
+        "100",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "103": {
+    "inputs": {
+      "samples": [
+        "62",
+        0
+      ],
+      "vae": [
+        "100",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "104": {
+    "inputs": {
+      "tile_x": true,
+      "tile_y": true,
+      "vae": [
+        "72",
+        0
+      ]
+    },
+    "class_type": "SeamlessTilingVAE",
+    "_meta": {
+      "title": "Seamless Tiling (VAE)"
+    }
+  },
+  "105": {
+    "inputs": {
+      "pixels": [
+        "99",
+        0
+      ],
+      "vae": [
+        "104",
+        0
+      ]
+    },
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "VAE Encode"
+    }
+  },
+  "106": {
+    "inputs": {
+      "samples": [
+        "78",
+        0
+      ],
+      "vae": [
+        "104",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "107": {
+    "inputs": {
+      "samples": [
+        "74",
+        0
+      ],
+      "vae": [
+        "104",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "108": {
+    "inputs": {
+      "tile_x": true,
+      "tile_y": true,
+      "vae": [
+        "85",
+        0
+      ]
+    },
+    "class_type": "SeamlessTilingVAE",
+    "_meta": {
+      "title": "Seamless Tiling (VAE)"
+    }
+  },
+  "109": {
+    "inputs": {
+      "pixels": [
+        "99",
+        0
+      ],
+      "vae": [
+        "108",
+        0
+      ]
+    },
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "VAE Encode"
+    }
+  },
+  "110": {
+    "inputs": {
+      "samples": [
+        "88",
+        0
+      ],
+      "vae": [
+        "108",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  }
+}

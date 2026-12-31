@@ -79,7 +79,7 @@ def module():
         print(f"[mfa4_ext] cpp_extension unavailable: {e!r}")
         return None
 
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.path.dirname(os.path.realpath(__file__))
     src = os.path.join(here, "flash41.mm")
     build_dir = os.path.join(_NOSPACE_ROOT, "mfa4_ext")
     os.makedirs(build_dir, exist_ok=True)

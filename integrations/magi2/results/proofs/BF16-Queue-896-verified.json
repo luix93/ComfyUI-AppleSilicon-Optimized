@@ -1,0 +1,336 @@
+{
+  "reference": "BF16-Round2-896",
+  "candidate": "BF16-Queue-896",
+  "reference_container_sha256": "4fdf83838d9b41ae991506807851fe35e4a32da114830423d605a8aa50b270fd",
+  "candidate_container_sha256": "66b524e847dab8b7bba51c6e1ae418eca054533a25ab9ebdf8f970f857b2da93",
+  "matched_settings": true,
+  "changed_container_tags": [
+    "prompt",
+    "workflow"
+  ],
+  "container_duration_us": [
+    5200000,
+    5200000
+  ],
+  "video": {
+    "same_clock_and_packet_sizes": true,
+    "same_packets": true,
+    "same_codec_setup": true,
+    "reference": {
+      "codec": "h264",
+      "sha256": "5d6f13b634f00aadbc90f8edf7440d818f3438c1b3080ce5768ab920bb56b2ae",
+      "extradata": "b12495be7449826583febc85189bd5db7882df6f1319cac702b4b936d40dfe78",
+      "count": 65
+    },
+    "candidate": {
+      "codec": "h264",
+      "sha256": "5d6f13b634f00aadbc90f8edf7440d818f3438c1b3080ce5768ab920bb56b2ae",
+      "extradata": "b12495be7449826583febc85189bd5db7882df6f1319cac702b4b936d40dfe78",
+      "count": 65
+    },
+    "frames": 65,
+    "changed_frames": 0,
+    "same_times": true,
+    "yuv_samples": 44728320,
+    "changed_yuv": 0
+  },
+  "audio": {
+    "same_clock_and_packet_sizes": true,
+    "same_packets": true,
+    "same_codec_setup": true,
+    "reference": {
+      "codec": "aac",
+      "sha256": "64f73cc81d71a3099b84cd57c1f32cf6b978ab0423fc62b3b82c2efba22e416c",
+      "extradata": "03823224971f2d9dbb76d83a08f766351447f08b3739cd2fc36182f306ae3e02",
+      "count": 225
+    },
+    "candidate": {
+      "codec": "aac",
+      "sha256": "64f73cc81d71a3099b84cd57c1f32cf6b978ab0423fc62b3b82c2efba22e416c",
+      "extradata": "03823224971f2d9dbb76d83a08f766351447f08b3739cd2fc36182f306ae3e02",
+      "count": 225
+    },
+    "same_times": true,
+    "pcm_values": 458752,
+    "changed_pcm": 0
+  },
+  "match": true,
+  "trajectory": [
+    {
+      "event": "prompt",
+      "step": null,
+      "match": true,
+      "prompt_bytes": 1812480
+    },
+    {
+      "event": "velocity",
+      "step": 1,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 5906432,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 5906432
+    },
+    {
+      "event": "velocity",
+      "step": 2,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 5906432,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 5906432
+    },
+    {
+      "event": "velocity",
+      "step": 3,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 5906432,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 5906432
+    },
+    {
+      "event": "velocity",
+      "step": 4,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 5906432,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 5906432
+    },
+    {
+      "event": "velocity",
+      "step": 5,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 5906432,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 5906432
+    },
+    {
+      "event": "velocity",
+      "step": 6,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 5906432,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 5906432
+    },
+    {
+      "event": "velocity",
+      "step": 7,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 5906432,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 5906432
+    },
+    {
+      "event": "velocity",
+      "step": 8,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 5906432,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 5906432
+    },
+    {
+      "event": "velocity",
+      "step": 9,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 5906432,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 5906432
+    },
+    {
+      "event": "velocity",
+      "step": 10,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 5906432,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 5906432
+    },
+    {
+      "event": "velocity",
+      "step": 11,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 5906432,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 5906432
+    },
+    {
+      "event": "velocity",
+      "step": 12,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 5906432,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 5906432
+    },
+    {
+      "event": "velocity",
+      "step": 13,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 5906432,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 5906432
+    },
+    {
+      "event": "velocity",
+      "step": 14,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 5906432,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 5906432
+    },
+    {
+      "event": "velocity",
+      "step": 15,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 5906432,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 5906432
+    },
+    {
+      "event": "velocity",
+      "step": 16,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 5906432,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 5906432
+    },
+    {
+      "event": "final",
+      "step": null,
+      "match": true,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 5906432
+    }
+  ],
+  "exact_trajectory": true,
+  "pass": true,
+  "layer2_dispatches": [
+    60,
+    62,
+    59,
+    58,
+    58,
+    59,
+    58,
+    56,
+    56,
+    58,
+    60,
+    59,
+    58,
+    57,
+    59,
+    62
+  ]
+}

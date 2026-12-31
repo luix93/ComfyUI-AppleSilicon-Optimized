@@ -1,7 +1,9 @@
 import argparse,copy,hashlib,json,os,subprocess,sys,time,urllib.request,urllib.error
 from pathlib import Path
 import psutil
-ROOT=Path(__file__).resolve().parent;WORK=ROOT.parents[1]
+ROOT=Path(__file__).resolve().parent
+repo=ROOT.parents[2]
+WORK=Path(os.environ.get('BENCH_WORKSPACE',repo.parent)).expanduser()
 p=argparse.ArgumentParser();p.add_argument('--config',choices=['stock','optimized'],required=True);p.add_argument('--candidate');p.add_argument('--no-lora',action='store_true');p.add_argument('--env',action='append',default=[]);p.add_argument('--model',choices=['sdxl','zimage','krea2','h3'],required=True);p.add_argument('--frames',type=int,default=22);p.add_argument('--steps',type=int);p.add_argument('--modes',default='baseline,baseline,baseline,baseline');p.add_argument('--warmups',type=int,default=1);p.add_argument('--label');p.add_argument('--warmup-steps',type=int);p.add_argument('--krea-glue',action='store_true');p.add_argument('--seed',type=int,default=812764035);p.add_argument('--prompt-text');a=p.parse_args()
 label=a.label or f'{a.model}-{a.config}'+(f'-{a.frames}f' if a.model=='h3' else '')
 def request(path,data=None):
@@ -13,7 +15,12 @@ try:
     with urllib.request.urlopen('http://127.0.0.1:8188/queue',timeout=2) as r:q=json.load(r)
     assert not q['queue_running'] and not q['queue_pending'],'User server busy'
 except urllib.error.URLError:pass
-repo=WORK/'ComfyUI-AppleSilicon-Optimized'
+core=Path(os.environ.get('COMFYUI_ROOT',repo.parents[1])).expanduser().resolve()
+models=Path(os.environ.get('COMFYUI_MODELS',core/'models')).expanduser().resolve()
+if not (core/'main.py').is_file():
+    p.error('Set COMFYUI_ROOT to the directory containing ComfyUI main.py')
+if not models.is_dir():
+    p.error('Set COMFYUI_MODELS to the models directory')
 base=ROOT/('base-'+a.config);custom=base/'custom_nodes';custom.mkdir(parents=True,exist_ok=True)
 node=repo
 links=[('z_matched',ROOT/'bench_node')]
@@ -23,7 +30,7 @@ for name,target in links:
     if not link.exists():link.symlink_to(target,target_is_directory=True)
 env={k:v for k,v in os.environ.items() if not k.startswith(('ASFP8_','MTLFLASHATTN_'))}
 env.pop('PYTHONPATH',None)
-env.update(PYTORCH_ENABLE_MPS_FALLBACK='1',PYTHONUNBUFFERED='1',PYTORCH_MPS_HIGH_WATERMARK_RATIO='0.4',PYTORCH_MPS_LOW_WATERMARK_RATIO='0.3',BENCH_LABEL=label,BENCH_CONFIG=a.config,MTLFLASHATTN_SDPA='off')
+env.update(COMFYUI_ROOT=str(core),PYTORCH_ENABLE_MPS_FALLBACK='1',PYTHONUNBUFFERED='1',PYTORCH_MPS_HIGH_WATERMARK_RATIO='0.4',PYTORCH_MPS_LOW_WATERMARK_RATIO='0.3',BENCH_LABEL=label,BENCH_CONFIG=a.config,MTLFLASHATTN_SDPA='off')
 if a.config=='optimized':env.update(ASFP8_NATIVE='1',ASFP8_AUTOFIX='0',ASFP8_DISABLE='ideogram_fast',ASFP8_MINIMAX_RELAXED='0',ASFP8_ATTN_BACKEND='pytorch')
 if a.candidate:
     snapshot=ROOT/(label+'-candidate.py');snapshot.write_bytes(Path(a.candidate).read_bytes());env['BENCH_CANDIDATE']=str(snapshot)
@@ -46,11 +53,11 @@ for n in graph.values():
     if n['class_type']=='VAEDecode':n['class_type']='MatchVAE'
 if a.steps and a.model=='h3':graph['140:124']['inputs']['steps']=a.steps
 if os.environ.get('BENCH_UPSCALE_DECODE')=='1':
-    graph=json.loads((repo/'workflows/h3_latent_upscale.api.json').read_text())
+    graph=json.loads((repo/'workflows/api/h3_latent_upscale.api.json').read_text())
     graph['140:125']={'class_type':'SavedH3Latent','inputs':dict(mode='fp16',run_id=label)}
     graph['140:122']['class_type']='MatchVAE'
 (ROOT/(label+'-workflow.json')).write_text(json.dumps(graph,indent=2))
-cmd=[sys.executable,str(Path('/Users/luigis/ComfyUI-Installs/ComfyUI-AppleSilicon-2.14/ComfyUI/main.py') if os.environ.get('BENCH_NORMAL_LAUNCH')=='1' else ROOT/'launch.py'),'--base-directory',str(base),'--models-directory','/Volumes/OWC NVMe/comfyui/models','--output-directory',str(ROOT/'output'),'--port','8193','--preview-method','none','--cache-classic','--disable-metadata','--use-pytorch-cross-attention']
+cmd=[sys.executable,str(core/'main.py' if os.environ.get('BENCH_NORMAL_LAUNCH')=='1' else ROOT/'launch.py'),'--base-directory',str(base),'--models-directory',str(models),'--output-directory',str(ROOT/'output'),'--port','8193','--preview-method','none','--cache-classic','--disable-metadata','--use-pytorch-cross-attention']
 log=(ROOT/(label+'-server.log')).open('w');child=subprocess.Popen(cmd,env=env,stdout=log,stderr=subprocess.STDOUT);proc=psutil.Process(child.pid)
 peak=0;begin=time.monotonic();records=[]
 def check():

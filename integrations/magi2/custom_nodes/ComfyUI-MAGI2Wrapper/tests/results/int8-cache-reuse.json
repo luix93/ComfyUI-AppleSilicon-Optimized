@@ -1,0 +1,77 @@
+{
+  "benchmark": "175c5fb synthetic 480p two WeightSession calls with distinct input latents, one pass each, no rendering or decoding",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "res": "480p",
+  "tokens": 27391,
+  "experts_per_batch": 128,
+  "token_chunk": 4096,
+  "ram_cache_gib": 180,
+  "vram_cache_gib": 76,
+  "cold": {
+    "step": 1,
+    "elapsed_s": 393.536,
+    "reused": false,
+    "read_gib": 451.137,
+    "gib_per_s": 1.146,
+    "cache_used_gib": [
+      179.99609375,
+      76.0
+    ],
+    "cached_layers": 22,
+    "disk_layers": 18,
+    "peak_vram_gib": 79.32,
+    "rss_gib": 184.161,
+    "cgroup_gib": null,
+    "finite": true
+  },
+  "warm": {
+    "step": 2,
+    "elapsed_s": 170.451,
+    "reused": true,
+    "read_gib": 196.021,
+    "gib_per_s": 1.15,
+    "cache_used_gib": [
+      179.99609375,
+      76.0
+    ],
+    "cached_layers": 22,
+    "disk_layers": 18,
+    "peak_vram_gib": 79.326,
+    "rss_gib": 184.163,
+    "cgroup_gib": null,
+    "finite": true
+  },
+  "snapshot_sha256": "c4485988942e94cc339eb1fc1348c5a6208c44f2543e7c0e6220a16996056a53",
+  "cold_to_warm_time_reduction_pct": 56.687,
+  "cold_to_warm_disk_reduction_pct": 56.55,
+  "driver_peak_sampled_mib": 83371,
+  "device_read_gib": 647.186,
+  "normal_undertow_comparison": {
+    "notes": "Different resolution, sequence length, cache settings, batch sizes, and prefetch implementations. No causal speedup comparison. Normal whole-device I/O includes separate helper reads validated against per-process counters.",
+    "wrapper": "1cb57facdd73a22dd9e9d6dc2f50fd45d2c8a962",
+    "tokens": 118321,
+    "res": "720p",
+    "settings": {
+      "experts_per_batch": 64,
+      "token_chunk": 2048,
+      "prefetch": true,
+      "fast_grouped_mm": true,
+      "ram_cache_gb": 180,
+      "vram_cache_gb": 68
+    },
+    "step_ids": [
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
+    ],
+    "median_seconds": 171.646,
+    "median_device_read_gib": 213.89,
+    "peak_driver_mib": 83464
+  }
+}

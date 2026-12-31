@@ -1,0 +1,440 @@
+{
+  "reference": "Breakwater-Revised",
+  "candidate": "Breakwater-Round2",
+  "reference_container_sha256": "dae04ebb8513d64a116392576c7599abf9dc3e33b8e635647520513c54b57e8b",
+  "candidate_container_sha256": "b9199095475fdd1f15ae7186075c14a8e411c97876ac59de833a913d1d1233ad",
+  "matched_settings": true,
+  "changed_container_tags": [
+    "prompt",
+    "workflow"
+  ],
+  "container_duration_us": [
+    10000000,
+    10000000
+  ],
+  "video": {
+    "same_clock_and_packet_sizes": true,
+    "same_packets": true,
+    "same_codec_setup": true,
+    "reference": {
+      "codec": "h264",
+      "sha256": "268a4d11e7095e1270dd07d3e857ba653f249a807ddf11da874fbabde8f54f2d",
+      "extradata": "b12495be7449826583febc85189bd5db7882df6f1319cac702b4b936d40dfe78",
+      "count": 125
+    },
+    "candidate": {
+      "codec": "h264",
+      "sha256": "268a4d11e7095e1270dd07d3e857ba653f249a807ddf11da874fbabde8f54f2d",
+      "extradata": "b12495be7449826583febc85189bd5db7882df6f1319cac702b4b936d40dfe78",
+      "count": 125
+    },
+    "frames": 125,
+    "changed_frames": 0,
+    "same_times": true,
+    "yuv_samples": 86016000,
+    "changed_yuv": 0
+  },
+  "audio": {
+    "same_clock_and_packet_sizes": true,
+    "same_packets": true,
+    "same_codec_setup": true,
+    "reference": {
+      "codec": "aac",
+      "sha256": "621397a50700b883b002ef2b53a179854050f4e39aa40a69f6ec176795dd1592",
+      "extradata": "03823224971f2d9dbb76d83a08f766351447f08b3739cd2fc36182f306ae3e02",
+      "count": 432
+    },
+    "candidate": {
+      "codec": "aac",
+      "sha256": "621397a50700b883b002ef2b53a179854050f4e39aa40a69f6ec176795dd1592",
+      "extradata": "03823224971f2d9dbb76d83a08f766351447f08b3739cd2fc36182f306ae3e02",
+      "count": 432
+    },
+    "same_times": true,
+    "pcm_values": 882688,
+    "changed_pcm": 0
+  },
+  "match": true,
+  "trajectory": [
+    {
+      "event": "prompt",
+      "step": null,
+      "match": true,
+      "prompt_bytes": 6225920
+    },
+    {
+      "event": "velocity",
+      "step": 1,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 2,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 3,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 4,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 5,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 6,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 7,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 8,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 9,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 10,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 11,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 12,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 13,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 14,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 15,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "velocity",
+      "step": 16,
+      "match": true,
+      "inputs": [
+        true,
+        true
+      ],
+      "inputs_bytes": 11120384,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    },
+    {
+      "event": "final",
+      "step": null,
+      "match": true,
+      "outputs": [
+        true,
+        true
+      ],
+      "outputs_bytes": 11120384
+    }
+  ],
+  "exact_trajectory": true,
+  "changed_backend_files": [
+    "stream.py"
+  ],
+  "plan_rows": {
+    "8192": 640
+  },
+  "vs_published": {
+    "reference": "Breakwater BF16",
+    "candidate": "Breakwater-Round2",
+    "reference_container_sha256": "bc67206792730735aee8ae728fb77a88f0847c6cdc31861ad93ef9434aa76836",
+    "candidate_container_sha256": "b9199095475fdd1f15ae7186075c14a8e411c97876ac59de833a913d1d1233ad",
+    "matched_settings": true,
+    "changed_container_tags": [
+      "prompt",
+      "workflow"
+    ],
+    "container_duration_us": [
+      10000000,
+      10000000
+    ],
+    "video": {
+      "same_clock_and_packet_sizes": true,
+      "same_packets": true,
+      "same_codec_setup": true,
+      "reference": {
+        "codec": "h264",
+        "sha256": "268a4d11e7095e1270dd07d3e857ba653f249a807ddf11da874fbabde8f54f2d",
+        "extradata": "b12495be7449826583febc85189bd5db7882df6f1319cac702b4b936d40dfe78",
+        "count": 125
+      },
+      "candidate": {
+        "codec": "h264",
+        "sha256": "268a4d11e7095e1270dd07d3e857ba653f249a807ddf11da874fbabde8f54f2d",
+        "extradata": "b12495be7449826583febc85189bd5db7882df6f1319cac702b4b936d40dfe78",
+        "count": 125
+      },
+      "frames": 125,
+      "changed_frames": 0,
+      "same_times": true,
+      "yuv_samples": 86016000,
+      "changed_yuv": 0
+    },
+    "audio": {
+      "same_clock_and_packet_sizes": true,
+      "same_packets": true,
+      "same_codec_setup": true,
+      "reference": {
+        "codec": "aac",
+        "sha256": "621397a50700b883b002ef2b53a179854050f4e39aa40a69f6ec176795dd1592",
+        "extradata": "03823224971f2d9dbb76d83a08f766351447f08b3739cd2fc36182f306ae3e02",
+        "count": 432
+      },
+      "candidate": {
+        "codec": "aac",
+        "sha256": "621397a50700b883b002ef2b53a179854050f4e39aa40a69f6ec176795dd1592",
+        "extradata": "03823224971f2d9dbb76d83a08f766351447f08b3739cd2fc36182f306ae3e02",
+        "count": 432
+      },
+      "same_times": true,
+      "pcm_values": 882688,
+      "changed_pcm": 0
+    },
+    "match": true
+  },
+  "previous_vs_published": {
+    "reference": "Breakwater BF16",
+    "candidate": "Breakwater-Revised",
+    "reference_container_sha256": "bc67206792730735aee8ae728fb77a88f0847c6cdc31861ad93ef9434aa76836",
+    "candidate_container_sha256": "dae04ebb8513d64a116392576c7599abf9dc3e33b8e635647520513c54b57e8b",
+    "matched_settings": true,
+    "changed_container_tags": [
+      "prompt",
+      "workflow"
+    ],
+    "container_duration_us": [
+      10000000,
+      10000000
+    ],
+    "video": {
+      "same_clock_and_packet_sizes": true,
+      "same_packets": true,
+      "same_codec_setup": true,
+      "reference": {
+        "codec": "h264",
+        "sha256": "268a4d11e7095e1270dd07d3e857ba653f249a807ddf11da874fbabde8f54f2d",
+        "extradata": "b12495be7449826583febc85189bd5db7882df6f1319cac702b4b936d40dfe78",
+        "count": 125
+      },
+      "candidate": {
+        "codec": "h264",
+        "sha256": "268a4d11e7095e1270dd07d3e857ba653f249a807ddf11da874fbabde8f54f2d",
+        "extradata": "b12495be7449826583febc85189bd5db7882df6f1319cac702b4b936d40dfe78",
+        "count": 125
+      },
+      "frames": 125,
+      "changed_frames": 0,
+      "same_times": true,
+      "yuv_samples": 86016000,
+      "changed_yuv": 0
+    },
+    "audio": {
+      "same_clock_and_packet_sizes": true,
+      "same_packets": true,
+      "same_codec_setup": true,
+      "reference": {
+        "codec": "aac",
+        "sha256": "621397a50700b883b002ef2b53a179854050f4e39aa40a69f6ec176795dd1592",
+        "extradata": "03823224971f2d9dbb76d83a08f766351447f08b3739cd2fc36182f306ae3e02",
+        "count": 432
+      },
+      "candidate": {
+        "codec": "aac",
+        "sha256": "621397a50700b883b002ef2b53a179854050f4e39aa40a69f6ec176795dd1592",
+        "extradata": "03823224971f2d9dbb76d83a08f766351447f08b3739cd2fc36182f306ae3e02",
+        "count": 432
+      },
+      "same_times": true,
+      "pcm_values": 882688,
+      "changed_pcm": 0
+    },
+    "match": true
+  },
+  "pass": true
+}

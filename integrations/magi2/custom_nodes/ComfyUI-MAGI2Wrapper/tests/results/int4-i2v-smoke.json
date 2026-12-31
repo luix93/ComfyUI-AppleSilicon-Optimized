@@ -1,0 +1,55 @@
+{
+  "file": "i2v.mp4",
+  "sha256": "f2c0135c234f4ad664f0c69e9fb884ca39a7fbe21f9dc632d960894c211e1def",
+  "prompt_and_workflow_embedded": true,
+  "width": 640,
+  "height": 352,
+  "fps": 12.5,
+  "frames": 65,
+  "duration_seconds": 5.2,
+  "video_codec": "h264",
+  "distinct_frames": 65,
+  "luma_mean": 207.13,
+  "luma_std": 34.32,
+  "audio_codec": "aac",
+  "audio_hz": 44100,
+  "audio_channels": 2,
+  "audio_duration": 5.2,
+  "audio_rms_dbfs": -51.09,
+  "checkpoint": "MAGI-2-INT4-ConvRot",
+  "settings": {
+    "experts_per_batch": 16,
+    "token_chunk": 512,
+    "prefetch": true,
+    "fast_grouped_mm": true,
+    "ram_cache_gb": 0
+  },
+  "sampling": {
+    "width": 640,
+    "height": 352,
+    "seconds": 5.0,
+    "fps": 12.5,
+    "steps": 1,
+    "seed": 42,
+    "model": [
+      "2",
+      0
+    ],
+    "text": [
+      "3",
+      0
+    ],
+    "first_frame": [
+      "9",
+      0
+    ]
+  },
+  "cuda_allocator_cap_MiB": 8192,
+  "peak_allocated_MiB": 2775.16,
+  "peak_reserved_MiB": 6780.0,
+  "peak_driver_sampled_MiB": 7532,
+  "elapsed_seconds": 198.77,
+  "step_seconds": [
+    154.2
+  ]
+}

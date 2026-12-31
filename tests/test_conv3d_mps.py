@@ -44,6 +44,25 @@ def test_decomposition_matches_conv3d(case):
 
 
 @requires_mps
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
+@pytest.mark.parametrize("groups", [1, 4])
+@torch.inference_mode()
+def test_causal_still_uses_only_the_last_tap(dtype, groups):
+    """ComfyUI 0.50 reduces a one-frame causal video convolution to Conv2d."""
+    torch.manual_seed(13)
+    layer = torch.nn.Conv3d(8, 16, 3, stride=(1, 2, 1), padding=(0, 1, 2),
+                            dilation=(1, 1, 2), groups=groups, device="mps", dtype=dtype)
+    x = torch.randn(2, 8, 1, 16, 24, dtype=dtype, device="mps")
+    # A bad tap selection will propagate the NaNs into the image.
+    layer.weight[:, :, :-1].fill_(float("nan"))
+    ref = F.conv2d(x.squeeze(2), layer.weight[:, :, -1].contiguous(), layer.bias,
+                   layer.stride[1:], layer.padding[1:], layer.dilation[1:], groups)
+    got = patch._patched_conv_forward(layer, x, layer.weight, layer.bias, autopad="causal_zero")
+    assert torch.isfinite(got).all()
+    assert torch.equal(got, ref.unsqueeze(2))
+
+
+@requires_mps
 def test_chunking_path():
     """Force multi-chunk execution via a tiny _MAX_ELEMS."""
     torch.manual_seed(0)

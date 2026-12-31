@@ -108,6 +108,8 @@ def install():
 
         _dinov3_encode._asfp8 = True
         module._dinov3_encode = _dinov3_encode
+    from . import sdforcer_mps
+    sdforcer_mps.install()
     _installed = True
     print(f"{TAG} Trellis 2 / Pixal3D on MPS: multi-view feature sampling fixed, exact query-cached "
           "self-attention, ComfyUI's INT8 W8A16 path kept. Stock bytes.")

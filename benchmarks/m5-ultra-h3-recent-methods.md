@@ -223,12 +223,12 @@ Original clips with their generated audio:
 Load a visual `.json` into ComfyUI, or submit the corresponding `.api.json`
 through its API:
 
-- [Exact reference](../workflows/h3_exact.json).
-- [Spectrum protected](../workflows/h3_spectrum_protected.json).
-- [Spectrum fast](../workflows/h3_spectrum_fast.json).
-- [MotionCache 0.15](../workflows/h3_motion_cache.json).
-- [Calibrated SPEED](../workflows/h3_speed3.json).
-- [SPEED calibration](../workflows/h3_speed_calibration.json).
+- [Exact reference](https://github.com/luix93/ComfyUI-AppleSilicon-Optimized/blob/f142d3cc161a1738545486f6043ea57ead167a80/workflows/h3_exact.json).
+- [Spectrum protected](../workflows/advanced/h3_spectrum_protected.json).
+- [Spectrum fast](../workflows/advanced/h3_spectrum_fast.json).
+- [MotionCache 0.15](../workflows/advanced/h3_motion_cache.json).
+- [Calibrated SPEED](https://github.com/luix93/ComfyUI-AppleSilicon-Optimized/blob/f142d3cc161a1738545486f6043ea57ead167a80/workflows/h3_speed3.json).
+- [SPEED calibration](https://github.com/luix93/ComfyUI-AppleSilicon-Optimized/blob/f142d3cc161a1738545486f6043ea57ead167a80/workflows/h3_speed_calibration.json).
 
 These use the tested local checkpoint names; adjust paths if your model
 subdirectories differ. This machine has the upstream dependencies and updated

@@ -24,6 +24,8 @@ import sys
 
 import torch
 
+from ._common import inference_only
+
 TAG = "[AppleSilicon-Optimized/rope_fast]"
 
 _installed = False
@@ -36,6 +38,7 @@ def _fast_apply_rope(xq, xk, freqs_cis):
     if (
         K is None
         or xq.device.type != "mps"
+        or not inference_only()
         or xq.dtype != torch.bfloat16
         or xk.dtype != torch.bfloat16
         or freqs_cis is None

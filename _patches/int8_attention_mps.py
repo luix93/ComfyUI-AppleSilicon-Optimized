@@ -10,7 +10,8 @@ V uses per-channel INT8 scales after mean centering. Two numerics:
   quantized against each 64-key tile's own maximum, merged into FP32
   accumulators. About 2.4x lower error at 44.7k tokens for ~8% more time.
 
-Unmasked, non-causal, equal-head, D=128 BF16/FP16 calls only.
+Unmasked, non-causal BF16/FP16. Tiled mode also supports native grouped KV
+heads and 64/256-channel variants. Existing explicit recipes retain D=128.
 Importing this module changes no dispatch.
 """
 from __future__ import annotations
@@ -26,7 +27,8 @@ import torch
 TAG = "[AppleSilicon-Optimized/int8_attention]"
 HEAD_DIM = 128
 MIN_KEYS = 1024
-DEFAULT_MIN_TOKENS = 8192  # shorter calls measured no faster than exact paths
+DEFAULT_MIN_TOKENS = 8192  # existing explicit workflow choices
+AUTO_MIN_TOKENS = 4096  # first clear win over M5 Ultra PyTorch at 24 heads
 MAX_KEYS = 65536  # v2 ("running"): INT32 PV accumulates across all key tiles; 255 * 127 * keys < 2**31
 # v3 ("tiled", Dense Metal): INT32 PV spans one 64-key tile before the FP32 merge,
 # so no overflow bound applies; the cap matches the largest validated H3 length.
@@ -48,34 +50,38 @@ TILED_LEVELS = {255: ("255.0f", "128"), 127: ("127.0f", "0")}
 
 
 @functools.lru_cache(maxsize=8)
-def _library(in_t, out_t, levels=255):
+def _library(in_t, out_t, levels=255, dim=HEAD_DIM):
     source = (Path(__file__).with_suffix(".metal")).read_text()
     tile_levels, offset = TILED_LEVELS[levels]
     source = (source.replace("IN_T", in_t).replace("OUT_T", out_t)
               .replace("TILE_LEVELS", tile_levels).replace("P_OFFSET", offset))
-    return torch.mps.compile_shader(source)
+    return torch.mps.compile_shader(f"#define I8A_D {dim}\n" + source)
 
 
 def max_keys(numerics="running"):
     return MAX_KEYS_TILED if numerics == "tiled" else MAX_KEYS
 
 
-def eligible(q, k, v, numerics="running"):
+def eligible(q, k, v, numerics="running", extended=False):
     """True when ``attention`` accepts these [B,H,N,D] tensors."""
     return (supported()
             and all(type(t) is torch.Tensor and t.ndim == 4 and t.device.type == "mps"
                     and t.dtype == q.dtype and t.stride(-1) == 1 for t in (q, k, v))
-            and q.dtype in _DTYPES and q.shape[-1] == HEAD_DIM
-            and k.shape == v.shape and q.shape[:2] == k.shape[:2] and k.shape[-1] == HEAD_DIM
+            and q.dtype in _DTYPES and k.shape == v.shape and q.shape[0] == k.shape[0]
+            and q.shape[-1] == k.shape[-1] and q.shape[0] > 0 and q.shape[1] > 0 and k.shape[1] > 0
+            and (q.shape[-1] == HEAD_DIM and q.shape[1] == k.shape[1] or
+                 extended and numerics == "tiled" and q.shape[-1] in (64, 128, 256)
+                 and q.shape[1] % k.shape[1] == 0)
             and q.shape[2] > 0 and MIN_KEYS <= k.shape[2] <= max_keys(numerics))
 
 
-def scratch_bytes(batch_heads, queries, keys):
+def scratch_bytes(batch_heads, queries, keys, dim=HEAD_DIM, kv_batch_heads=None):
     lqp, lkp = (queries + 63) // 64 * 64, (keys + 63) // 64 * 64
     chunks = (keys + _STATS_ROWS - 1) // _STATS_ROWS
-    return (batch_heads * HEAD_DIM * (lqp + 2 * lkp)
-            + 4 * batch_heads * (lqp // 16 + lkp // 64 + 3 * HEAD_DIM + 5 * chunks * HEAD_DIM
-                                 + (lkp // 64 + 1) * HEAD_DIM))
+    kv = batch_heads if kv_batch_heads is None else kv_batch_heads
+    return (batch_heads * (dim * lqp + 4 * (lqp // 16))
+            + kv * (2 * dim * lkp + 4 * (lkp // 64 + 3 * dim + 5 * chunks * dim
+                                          + (lkp // 64 + 1) * dim)))
 
 
 def _params(q, k, v, out):
@@ -83,21 +89,21 @@ def _params(q, k, v, out):
     values = [b, h, lq, k.shape[2]]
     for t in (q, k, v, out):
         values += [t.stride(0), t.stride(1), t.stride(2)]
+    values.append(k.shape[1])
     return torch.tensor(values, dtype=torch.int64, device=q.device)
 
 
 def attention(q, k, v, *, scale=None, out=None, headroom=0.0, numerics="running", rotate=None, levels=255):
-    """Return dense INT8 attention as a [B,H,Lq,128] view; strides are honored.
+    """Return dense INT8 attention as a [B,H,Lq,D] view; strides are honored.
 
-    ``out`` may be any [B,H,Lq,128] tensor with unit channel stride, for example
-    a transposed [B,Lq,H,128] buffer, so callers avoid layout copies.
+    ``out`` may be a transposed [B,Lq,H,D] buffer with unit channel stride.
     """
-    if not eligible(q, k, v, numerics):
-        raise ValueError("INT8 attention requires M5 MPS BF16/FP16 [B,H,N,128] tensors with "
-                         f"{MIN_KEYS}..{max_keys(numerics)} keys and equal Q/K/V heads; got {k.shape[2] if k.ndim == 4 else '?'} keys")
-    b, h, lq, _ = q.shape
+    if not eligible(q, k, v, numerics, True):
+        raise ValueError("INT8 attention requires compatible M5 MPS BF16/FP16 Q/K/V tensors with "
+                         f"{MIN_KEYS}..{max_keys(numerics)} keys; got {k.shape[2] if k.ndim == 4 else '?'} keys")
+    b, h, lq, dim = q.shape
     lk = k.shape[2]
-    scale = HEAD_DIM ** -0.5 if scale is None else float(scale)
+    scale = dim ** -0.5 if scale is None else float(scale)
     if not math.isfinite(scale):
         raise ValueError("attention scale must be finite")
     if out is None:
@@ -106,6 +112,7 @@ def attention(q, k, v, *, scale=None, out=None, headroom=0.0, numerics="running"
           or out.stride(-1) != 1):
         raise ValueError("out must match q's shape/dtype with unit channel stride")
     bh = b * h
+    kv_bh = b * k.shape[1]
     lqp, lkp = (lq + 63) // 64 * 64, (lk + 63) // 64 * 64
     chunks = (lk + _STATS_ROWS - 1) // _STATS_ROWS
     dev = q.device
@@ -113,28 +120,30 @@ def attention(q, k, v, *, scale=None, out=None, headroom=0.0, numerics="running"
         raise ValueError("numerics must be 'running' or 'tiled'")
     tiled = numerics == "tiled"
     rotate = tiled if rotate is None else bool(rotate)
-    lib = _library(_DTYPES[q.dtype], _DTYPES[q.dtype], levels if tiled else 255)
+    if not rotate and (dim != HEAD_DIM or kv_bh != bh):
+        raise ValueError("Wide or grouped attention requires tiled rotation")
+    lib = _library(_DTYPES[q.dtype], _DTYPES[q.dtype], levels if tiled else 255, dim)
     params = _params(q, k, v, out)
     f32 = lambda *shape: torch.empty(shape, dtype=torch.float32, device=dev)
-    partial = f32(bh, chunks, HEAD_DIM, 4)
-    partial_sum = f32(bh, chunks, HEAD_DIM)
-    vpre = torch.empty((bh, lkp // 64 + 1, HEAD_DIM), dtype=torch.int32, device=dev)
-    kc, vc, vsc = f32(bh, HEAD_DIM), f32(bh, HEAD_DIM), f32(bh, HEAD_DIM)
-    qi = torch.empty((bh, lqp, HEAD_DIM), dtype=torch.int8, device=dev)
-    ki = torch.empty((bh, lkp, HEAD_DIM), dtype=torch.int8, device=dev)
+    partial = f32(kv_bh, chunks, dim, 4)
+    partial_sum = f32(kv_bh, chunks, dim)
+    vpre = torch.empty((kv_bh, lkp // 64 + 1, dim), dtype=torch.int32, device=dev)
+    kc, vc, vsc = f32(kv_bh, dim), f32(kv_bh, dim), f32(kv_bh, dim)
+    qi = torch.empty((bh, lqp, dim), dtype=torch.int8, device=dev)
+    ki = torch.empty((kv_bh, lkp, dim), dtype=torch.int8, device=dev)
     vi = torch.empty_like(ki)
-    qs, ks = f32(bh, lqp // 16), f32(bh, lkp // 64)
-    lib.i8a_stats(k, v, partial, params, partial_sum, threads=(chunks * 128, bh, 1), group_size=(128, 1, 1))
-    lib.i8a_finalize(partial, kc, vc, vsc, params, partial_sum, threads=(bh * 128, 1, 1), group_size=(128, 1, 1))
+    qs, ks = f32(bh, lqp // 16), f32(kv_bh, lkp // 64)
+    lib.i8a_stats(k, v, partial, params, partial_sum, threads=(chunks * dim, kv_bh, 1), group_size=(dim, 1, 1))
+    lib.i8a_finalize(partial, kc, vc, vsc, params, partial_sum, threads=(kv_bh * dim, 1, 1), group_size=(dim, 1, 1))
     quant_q = lib.i8a_quant_q_rot if rotate else lib.i8a_quant_q
-    quant_q(q, qi, qs, params, threads=(lqp // 16 * 128, bh, 1), group_size=(128, 1, 1))
+    quant_q(q, qi, qs, params, threads=(lqp // 16 * dim, bh, 1), group_size=(dim, 1, 1))
     if tiled:
         # Per-block V sums only; the tiled kernel restores each tile's offset.
-        # The rotated quantizer writes them as [BH, blocks, 128]; the plain one
+        # The rotated quantizer writes them as [B*HKV, blocks, D]. The plain one
         # writes block b at prefix slot b + 1.
         quant_kv = lib.i8a_quant_kv_rot if rotate else lib.i8a_quant_kv
         quant_kv(k, v, ki, vi, ks, kc, vc, vsc, params, vpre,
-                 threads=(lkp // 64 * 128, bh, 1), group_size=(128, 1, 1))
+                 threads=(lkp // 64 * dim, kv_bh, 1), group_size=(dim, 1, 1))
         lib.i8a_attention_tiled(qi, ki, vi, qs, ks, vsc, vc, out, params, scale * 1.4426950408889634,
                                 vpre[:, 1:].contiguous() if not rotate else vpre,
                                 threads=(lqp // 64 * bh * 128, 1, 1), group_size=(128, 1, 1))
@@ -149,30 +158,96 @@ def attention(q, k, v, *, scale=None, out=None, headroom=0.0, numerics="running"
     return out
 
 
-def min_tokens():
+def min_tokens(default=DEFAULT_MIN_TOKENS):
     """Smallest key count routed to INT8 by the workflow backend."""
     try:
-        value = int(os.environ.get("ASFP8_INT8_ATTN_MIN_TOKENS", DEFAULT_MIN_TOKENS))
+        value = int(os.environ.get("ASFP8_INT8_ATTN_MIN_TOKENS", default))
     except ValueError:
-        value = DEFAULT_MIN_TOKENS
+        value = default
     return max(MIN_KEYS, value)
 
 
 _calls = {"int8": 0, "fallback": 0}
 _announced = False
+_auto_failed = set()
 
 
 def call_counts():
     return dict(_calls)
 
 
+@functools.lru_cache(maxsize=32)
+def _announce_auto(prompt_id, heads, kv_heads, dim):
+    logging.info("%s INT8 Metal Dense Attention active (approximate, %d query / %d KV heads, D=%d)",
+                 TAG, heads, kv_heads, dim)
+
+
 def _as_bhsd(t, heads, skip_reshape):
     if skip_reshape:
-        return t
-    if t.ndim != 3 or t.shape[-1] % heads:
+        return t if t.ndim == 4 and t.shape[1] == heads else None
+    if t.ndim != 3 or heads <= 0 or t.shape[-1] % heads:
         return None
     b, n, width = t.shape
     return t.view(b, n, heads, width // heads).transpose(1, 2)
+
+
+def _compute(q, k, v, skip_output_reshape, scale, numerics):
+    b, h, lq, d = q.shape
+    if skip_output_reshape:
+        result = view = torch.empty_like(q, memory_format=torch.contiguous_format)
+    else:
+        result = torch.empty((b, lq, h * d), dtype=q.dtype, device=q.device)
+        view = result.view(b, lq, h, d).transpose(1, 2)
+    attention(q, k, v, scale=scale, out=view, numerics=numerics)
+    _calls["int8"] += 1
+    return result
+
+
+def _ordinary_attention(kwargs):
+    return not any(kwargs.get(k, False) for k in (
+        "is_causal", "causal", "dropout_p", "return_lse", "return_logsumexp"
+    )) and kwargs.get("attn_mask") is None
+
+
+def try_auto(q, k, v, heads, mask=None, attn_precision=None, skip_reshape=False,
+             skip_output_reshape=False, **kwargs):
+    """Return None to continue normal dispatch, without re-entering any override."""
+    if (mask is not None or attn_precision is torch.float32 or not _ordinary_attention(kwargs)
+            or q.dtype not in _DTYPES
+            or any(t.requires_grad for t in (q, k, v))):
+        return None
+    if kwargs.get("enable_gqa"):
+        if not skip_reshape or q.ndim != 4 or q.shape[1] != heads:
+            return None
+    else:
+        q, k, v = (_as_bhsd(t, heads, skip_reshape) for t in (q, k, v))
+    if q is None or k is None or v is None or not eligible(q, k, v, "tiled", True):
+        return None
+    scale = kwargs.get("scale")
+    if scale is not None and (type(scale) not in (int, float) or not math.isfinite(scale)):
+        return None
+    b, h, nq, d = q.shape
+    nk = k.shape[2]
+    if ((q.dtype, d) in _auto_failed or nq > MAX_KEYS_TILED
+            or min(nq, nk) < min_tokens(DEFAULT_MIN_TOKENS if d == 64 else AUTO_MIN_TOKENS)):
+        return None
+    from .h3_dense_mps import workspace_budget
+    required = scratch_bytes(b * h, nq, nk, d, b * k.shape[1]) + q.numel() * q.element_size()
+    try:
+        if required > workspace_budget()[0]:
+            return None
+        out = _compute(q, k, v, skip_output_reshape, scale, "tiled")
+    except (RuntimeError, OSError, SyntaxError) as exc:
+        _auto_failed.add((q.dtype, d))
+        logging.warning("%s automatic INT8 unavailable for %s D=%d, using normal attention: %s", TAG, q.dtype, d, exc)
+        return None
+    try:
+        from comfy_execution.utils import get_executing_context
+        context = get_executing_context()
+    except ImportError:
+        context = None
+    _announce_auto(getattr(context, "prompt_id", None), h, k.shape[1], d)
+    return out
 
 
 def comfy_attention(q, k, v, heads, mask=None, attn_precision=None, skip_reshape=False,
@@ -185,18 +260,10 @@ def comfy_attention(q, k, v, heads, mask=None, attn_precision=None, skip_reshape
     """
     global _announced
     q4, k4, v4 = (_as_bhsd(t, heads, skip_reshape) for t in (q, k, v))
-    if (mask is None and not kwargs.get("enable_gqa", False)
+    if (mask is None and _ordinary_attention(kwargs) and not kwargs.get("enable_gqa")
             and q4 is not None and k4 is not None and v4 is not None
             and k4.shape[2] >= min_tokens() and eligible(q4, k4, v4, numerics)):
-        b, h, lq, d = q4.shape
-        if skip_output_reshape:
-            out = torch.empty((b, h, lq, d), dtype=q.dtype, device=q.device)
-            result, view = out, out
-        else:
-            out = torch.empty((b, lq, h, d), dtype=q.dtype, device=q.device)
-            result, view = out.view(b, lq, h * d), out.transpose(1, 2)
-        attention(q4, k4, v4, scale=kwargs.get("scale"), out=view, numerics=numerics)
-        _calls["int8"] += 1
+        result = _compute(q4, k4, v4, skip_output_reshape, kwargs.get("scale"), numerics)
         if not _announced:
             _announced = True
             logging.info("%s approximate dense INT8 attention active (>= %d keys)", TAG, min_tokens())

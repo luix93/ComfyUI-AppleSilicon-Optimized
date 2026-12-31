@@ -67,7 +67,7 @@ def module():
         print(f"[krea2_ext] cpp_extension unavailable: {e!r}")
         return None
 
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.path.dirname(os.path.realpath(__file__))
     src = os.path.join(here, "krea2_kernels.mm")
     build_dir = os.path.join(_NOSPACE_ROOT, "krea2_ext")
     os.makedirs(build_dir, exist_ok=True)

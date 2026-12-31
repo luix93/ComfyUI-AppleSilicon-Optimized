@@ -35,6 +35,8 @@ import weakref
 
 import torch
 
+from ._common import inference_only
+
 TAG = "[AppleSilicon-Optimized/minimax_fast]"
 
 _installed = False
@@ -220,7 +222,7 @@ def _install_block_fusion(M):
         # attention=None. Cache and token-reduction wrappers reach that path
         # even when they do not replace attention. Honor an actual custom
         # callable through the upstream implementation instead of dropping it.
-        if attention is not None:
+        if attention is not None or not inference_only():
             transformer_options.pop(_CROSS_BLOCK_KEY, None)
             return _orig_block(self, x, t_emb, mod_segments, rope_freqs,
                                transformer_options=transformer_options,
@@ -358,7 +360,8 @@ def _install_attention_fusion(M):
 
     def fast_attention(self, x, rope_freqs=None, transformer_options={}):
         global _attn_announced, _attn_dead
-        if (_attn_dead or rope_freqs is None
+        # Training uses the core's cast_weight contexts and out-of-place RoPE.
+        if (_attn_dead or rope_freqs is None or not inference_only()
                 or not hasattr(_kernel, "qkv_rms_rope_sh_partial")
                 or not isinstance(x, torch.Tensor) or x.device.type != "mps"
                 or x.dtype != torch.bfloat16 or x.dim() != 2
@@ -480,6 +483,8 @@ def _install_mlp_bridge(M):
         return
 
     def fast_mlp(self, x):
+        if not inference_only():
+            return original(self, x)
         from . import int8_linear_kernel_mps as i8k
         result = i8k.int8_mlp_bridge(self.fc1, self.fc2, x)
         if result is not None:
@@ -492,7 +497,7 @@ def _install_mlp_bridge(M):
 
 
 def _eligible(q, k, freqs, qw, kw, rot_dim):
-    if _kernel is None or _dead:
+    if _kernel is None or _dead or not inference_only():
         return False
     if q.device.type != "mps":
         return False

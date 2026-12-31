@@ -1,0 +1,185 @@
+[
+  [
+    49,
+    50,
+    [
+      "def chunks(sizes, step, prepare=None):\n"
+    ]
+  ],
+  [
+    52,
+    52,
+    [
+      "    partitions = getattr(prepare, \"partitions\", None)\n"
+    ]
+  ],
+  [
+    53,
+    57,
+    [
+      "        parts = partitions(size, step) if partitions is not None else step\n",
+      "        if isinstance(parts, int):\n",
+      "            parts = (min(size - off, step) for off in range(0, size, step))\n",
+      "        for n in parts:\n",
+      "            yield slice(start, start + n), i, [n if j == i else 0 for j in range(len(sizes))]\n",
+      "            start += n\n",
+      "\n",
+      "\n",
+      "def _projection_parts(rows, step, prepare):\n",
+      "    # Some MPS providers can batch full projections while preserving a short\n",
+      "    # last chunk's original matmul and reduction order.\n",
+      "    partitions = getattr(prepare, \"partitions\", None)\n",
+      "    return partitions(len(rows), step) if partitions is not None else step\n"
+    ]
+  ],
+  [
+    89,
+    89,
+    [
+      "        step = _projection_parts(x, step, prepare)\n"
+    ]
+  ],
+  [
+    139,
+    139,
+    [
+      "        step = _projection_parts(rows, step, prepare)\n"
+    ]
+  ],
+  [
+    141,
+    142,
+    [
+      "            activation = getattr(prepare, \"activate\", None) if p.rotated and p.fmt == \"convrot_w4a4\" else None\n",
+      "            projected = activation(pair) if activation is not None else None\n",
+      "            if projected is not None:\n",
+      "                del pair\n",
+      "            elif fuse_rot:\n"
+    ]
+  ],
+  [
+    270,
+    271,
+    [
+      "        router = getattr(options.mps_linear, \"route_heads\", route_heads)\n",
+      "        maps = router(src, routing, bias, moe.route_scale)\n"
+    ]
+  ],
+  [
+    286,
+    287,
+    [
+      "            head = getattr(options.mps_linear, \"rotate_head\", rotate)(head)\n"
+    ]
+  ],
+  [
+    306,
+    307,
+    [
+      "            reduce = getattr(options.mps_linear, \"reduce_head\", None)\n",
+      "            if reduce is None or not reduce(acc, weights, order, out[:, h]):\n",
+      "                out[:, h].copy_(reduce_experts(acc, weights, order))\n"
+    ]
+  ],
+  [
+    386,
+    391,
+    [
+      "    dense = isinstance(module, m.MLP)\n",
+      "    pre_rotated = not dense and all(\n"
+    ]
+  ],
+  [
+    395,
+    400,
+    [
+      "    combine = getattr(options.mps_linear, \"normalized_mlp\", None) if pre_rotated else None\n",
+      "    prepared = combine(module, x, ctx) if combine is not None else None\n",
+      "    if prepared is not None:\n",
+      "        x = prepared\n",
+      "    else:\n",
+      "        for sl, _, sizes in chunks(ctx.sizes, options.token_chunk):\n",
+      "            x[sl].copy_(module.pre_norm(x[sl], sizes, fast=options.fast_grouped_mm))\n",
+      "        if dense:\n",
+      "            return _ffn(x, module.gate_up_proj, module.down_proj, ctx.sizes, options)\n",
+      "        if pre_rotated:\n",
+      "            for sl, _, _ in chunks(ctx.sizes, options.token_chunk):\n",
+      "                x[sl].copy_(rotate(x[sl]))\n",
+      "    split = options.mps_linear if getattr(options.mps_linear, \"prepare_split\", False) else None\n",
+      "    step = (options.mps_projection_rows or options.token_chunk) if split else options.token_chunk\n",
+      "    expanded = (module.split_linear(x, step, rotated=pre_rotated, prepare=split) if split else\n",
+      "                module.split_linear(x, step, rotated=pre_rotated))\n",
+      "    routed = _experts(module.moe_mlp, expanded, options, interrupt, staging=staging)\n",
+      "    del expanded\n"
+    ]
+  ],
+  [
+    426,
+    427,
+    [
+      "    for sl, kind, sizes in chunks(ctx.sizes, step, options.mps_linear):\n"
+    ]
+  ],
+  [
+    434,
+    435,
+    [
+      "        gate = getattr(options.mps_linear, \"attention_gate\", None)\n",
+      "        if gate is not None and gate(a, rows, sizes, gates[sl]):\n",
+      "            pass\n",
+      "        elif step > options.token_chunk and len(rows) > options.token_chunk:\n"
+    ]
+  ],
+  [
+    460,
+    461,
+    [
+      "    for sl, kind, _ in chunks(ctx.sizes, step, options.mps_linear):\n"
+    ]
+  ],
+  [
+    467,
+    467,
+    [
+      "        if in_order and a.linear_proj.matrix.rotated:\n",
+      "            gate_output = getattr(options.mps_linear, \"gate_output\", None)\n",
+      "            if gate_output is not None:\n",
+      "                part = gate_output(attended[pos], gates[sl])\n",
+      "                if part is not None:\n",
+      "                    _projection(part, w, out=x[sl])\n",
+      "                    continue\n"
+    ]
+  ],
+  [
+    496,
+    496,
+    [
+      "        # A local, opt-in projection provider can preserve the original 2048-row\n",
+      "        # FP32 reductions while keeping their normalized input in GPU registers.\n",
+      "        plan = getattr(options.mps_linear, \"layer_plan\", None) if batch_residual else None\n",
+      "        native = plan(ctx, options, hidden, i) if plan is not None else None\n",
+      "        if native is not None:\n",
+      "            options = replace(options, mps_projection_rows=native.projection_rows, mps_linear=native)\n"
+    ]
+  ],
+  [
+    502,
+    504,
+    [
+      "            prepared = native is not None and native.residual_input(branch, s, ctx, post, res, x)\n",
+      "            if not prepared:\n",
+      "                for sl, _, sizes in chunks(ctx.sizes, options.token_chunk):\n",
+      "                    post[sl], res[sl], x[sl] = branch.pre(s[sl], SimpleNamespace(sizes=sizes), defer=batch_residual)\n"
+    ]
+  ],
+  [
+    511,
+    514,
+    [
+      "            if not prepared or not finish_residual(s, out, post, res):\n",
+      "                for sl, _, _ in chunks(ctx.sizes, options.token_chunk):\n",
+      "                    if not batch_residual or not finish_residual(s[sl], out[sl], post[sl], res[sl]):\n",
+      "                        s[sl].copy_(branch.post(s[sl], out[sl], post[sl], res[sl]))\n"
+    ]
+  ]
+]

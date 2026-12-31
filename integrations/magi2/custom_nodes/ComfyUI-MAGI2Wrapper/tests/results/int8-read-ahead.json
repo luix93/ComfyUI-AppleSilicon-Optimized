@@ -1,0 +1,261 @@
+{
+  "wrapper": "175c5fbe1e74c8d2f868ca0603acc128a97ec040",
+  "checkpoint": "MAGI-2-INT8-ConvRot",
+  "experts_per_batch": 16,
+  "token_chunk": 512,
+  "input": "Synthetic activations, 848 x 480, 65 frames",
+  "read_ahead": {
+    "setup": {
+      "section": "io_ab",
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "res": "480p",
+      "tokens": 27391,
+      "layers": [
+        24,
+        25,
+        26,
+        27,
+        28,
+        29
+      ],
+      "nominal_gib": 74.545
+    },
+    "runs": [
+      {
+        "mode": "off",
+        "total_s": 107.374,
+        "layer_s": [
+          18.46,
+          17.692,
+          17.713,
+          17.947,
+          17.406,
+          18.155
+        ],
+        "read_gib": 74.27,
+        "gib_per_s": 0.692,
+        "peak_vram_gib": 4.018,
+        "rss_gib": 1.984,
+        "cgroup_gib": null,
+        "parity_vs_first": {
+          "rel_l2": 0.0,
+          "cos": 1.0,
+          "max_abs": 0.0
+        },
+        "finite": true
+      },
+      {
+        "mode": "warmer",
+        "total_s": 60.704,
+        "layer_s": [
+          20.258,
+          2.015,
+          9.046,
+          9.523,
+          9.694,
+          10.166
+        ],
+        "read_gib": 74.545,
+        "gib_per_s": 1.228,
+        "peak_vram_gib": 5.272,
+        "rss_gib": 1.995,
+        "cgroup_gib": null,
+        "parity_vs_first": {
+          "rel_l2": 0.130116,
+          "cos": 0.9915369,
+          "max_abs": 16.125
+        },
+        "finite": true
+      },
+      {
+        "mode": "warmer8",
+        "total_s": 50.684,
+        "layer_s": [
+          22.287,
+          2.144,
+          5.459,
+          6.972,
+          6.926,
+          6.895
+        ],
+        "read_gib": 74.545,
+        "gib_per_s": 1.471,
+        "peak_vram_gib": 5.272,
+        "rss_gib": 2.018,
+        "cgroup_gib": null,
+        "parity_vs_first": {
+          "rel_l2": 0.129626,
+          "cos": 0.9915994,
+          "max_abs": 21.757812
+        },
+        "finite": true
+      }
+    ]
+  },
+  "repeatability": {
+    "setup": {
+      "tokens": 27391,
+      "layer_ids": [
+        24,
+        25,
+        26,
+        27,
+        28,
+        29
+      ],
+      "device": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "torch_version": "2.11.0+cu130",
+      "workspace": ":4096:8"
+    },
+    "runs": [
+      {
+        "name": "original",
+        "deterministic": false,
+        "workers": 0,
+        "synchronous": false,
+        "read_gib": 74.27,
+        "elapsed_s": 109.613,
+        "errors": [],
+        "failed_int8": false,
+        "failed_swiglu": false
+      },
+      {
+        "name": "same_code_again",
+        "deterministic": false,
+        "workers": 0,
+        "synchronous": false,
+        "read_gib": 0.0,
+        "elapsed_s": 7.95,
+        "errors": [
+          {
+            "layer": 24,
+            "exact": false,
+            "rel_l2": 1.8e-05,
+            "cos": 1.0,
+            "max_abs": 0.1875
+          },
+          {
+            "layer": 25,
+            "exact": false,
+            "rel_l2": 0.016084,
+            "cos": 0.9998707,
+            "max_abs": 8.0
+          },
+          {
+            "layer": 26,
+            "exact": false,
+            "rel_l2": 0.032838,
+            "cos": 0.9994608,
+            "max_abs": 11.28125
+          },
+          {
+            "layer": 27,
+            "exact": false,
+            "rel_l2": 0.056913,
+            "cos": 0.9983805,
+            "max_abs": 16.054688
+          },
+          {
+            "layer": 28,
+            "exact": false,
+            "rel_l2": 0.088955,
+            "cos": 0.9960437,
+            "max_abs": 14.25
+          },
+          {
+            "layer": 29,
+            "exact": false,
+            "rel_l2": 0.129723,
+            "cos": 0.9915858,
+            "max_abs": 22.28125
+          }
+        ],
+        "failed_int8": false,
+        "failed_swiglu": false
+      },
+      {
+        "name": "deterministic_synchronous",
+        "deterministic": true,
+        "workers": 0,
+        "synchronous": true,
+        "read_gib": 0.002,
+        "elapsed_s": 17.6,
+        "errors": [],
+        "failed_int8": false,
+        "failed_swiglu": false
+      },
+      {
+        "name": "deterministic_staged",
+        "deterministic": true,
+        "workers": 0,
+        "synchronous": false,
+        "read_gib": 0.0,
+        "elapsed_s": 8.158,
+        "errors": [
+          {
+            "layer": 24,
+            "exact": true
+          },
+          {
+            "layer": 25,
+            "exact": true
+          },
+          {
+            "layer": 26,
+            "exact": true
+          },
+          {
+            "layer": 27,
+            "exact": true
+          },
+          {
+            "layer": 28,
+            "exact": true
+          },
+          {
+            "layer": 29,
+            "exact": true
+          }
+        ],
+        "failed_int8": false,
+        "failed_swiglu": false
+      },
+      {
+        "name": "deterministic_staged_readahead",
+        "deterministic": true,
+        "workers": 8,
+        "synchronous": false,
+        "read_gib": 74.545,
+        "elapsed_s": 51.546,
+        "errors": [
+          {
+            "layer": 24,
+            "exact": true
+          },
+          {
+            "layer": 25,
+            "exact": true
+          },
+          {
+            "layer": 26,
+            "exact": true
+          },
+          {
+            "layer": 27,
+            "exact": true
+          },
+          {
+            "layer": 28,
+            "exact": true
+          },
+          {
+            "layer": 29,
+            "exact": true
+          }
+        ],
+        "failed_int8": false,
+        "failed_swiglu": false
+      }
+    ]
+  }
+}

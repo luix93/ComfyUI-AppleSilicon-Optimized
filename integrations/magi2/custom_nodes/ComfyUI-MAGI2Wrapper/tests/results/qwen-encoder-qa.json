@@ -1,0 +1,136 @@
+{
+  "hardware": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "framework": "ComfyUI 0.50.0, PyTorch 2.11.0+cu130, transformers 5.17.0, gguf 0.19.0",
+  "method": "ComfyUI /prompt with MAGI2TextEncode and a test-only feature capture sink. BF16 reference and variants encode the same unpadded fox prompt on CUDA. A 6 GiB PyTorch allocation cap was enabled. CPU BF16 features were compared in float64.",
+  "feature_layer_zero_based": 61,
+  "prompt_sha256": "c2ad63274cf6b63b6979bdf3f76b0011aca1678f4a6ef852b2f041bce452aa34",
+  "limitations": "One prompt. Feature similarity does not measure video quality. Peak allocated and reserved memory report per-request PyTorch statistics, excluding the CUDA context and external allocations. Disk read-ahead ran concurrently, so wall times are excluded.",
+  "source_revisions": {
+    "unsloth/Qwen3.5-27B-GGUF": "3221f178a6b842d04f1fb42f1c413534adcc0a6a",
+    "Qwen/Qwen3.5-27B-FP8": "97f5941bf617e31c5e237364a8602ce3f03a551a",
+    "QuantTrio/Qwen3.5-27B-AWQ": "56f41874389615226dcd849ded92261a0286ff59",
+    "Qwen/Qwen3.5-27B-GPTQ-Int4": "8f0c09f227ae570e79617c6d9172b59df9c16081",
+    "Qwen/Qwen3.5-27B": "81a287ca484a5e71148f5beb7f367bb5286d70f9"
+  },
+  "quantized_files_verified_sha256": 35,
+  "node_source_checksums_sha256": {
+    "nodes.py": "c2f016a700520c8f15171d4805f34ca220df3ecd60fc69397af5136926c21fe6",
+    "backend/text.py": "69290c8242073d23edc46fd82778d3d4fd42a29b5cb0d25c68ed08416133845e",
+    "backend/encoders.py": "e419f27dbd08be48009c5fd3d6825f00c01071debb6e28a7d969b5b061b95781",
+    "backend/qwen_gguf.py": "a8e92665401f91f719b2b41eb8d7fc7ba4d98a300d743f5646142c9923d3c376",
+    "backend/qwen_int4.py": "04da2d5f39102a97f8e1abd61d86f8b5eb028d304edea6595b2c13a8c04c1e9d",
+    "backend/qwen_packed.py": "8f75b3a9ec7178e8f9c55d2daf971c5c4b042a81c57984d381bfc1965b749df6"
+  },
+  "discovery": [
+    "auto",
+    "text_encoder",
+    "Qwen3.5-27B-AWQ",
+    "Qwen3.5-27B-FP8",
+    "Qwen3.5-27B-GPTQ-Int4",
+    "Qwen3.5-27B-Q8_0.gguf",
+    "unsloth/Qwen3.5-27B-Q4_K_M.gguf"
+  ],
+  "validation": {
+    "t2v_with_installed_w4a8": true,
+    "t2v_stock_int4_rejected_missing_shard": true
+  },
+  "capture": {
+    "bf16": {
+      "choice": "text_encoder",
+      "shape": [
+        101,
+        5120
+      ],
+      "dtype": "torch.bfloat16",
+      "finite": true,
+      "cosine": 1.0,
+      "token_mean": 1.0,
+      "token_median": 1.0,
+      "token_min": 1.0,
+      "relative_l2": 0.0,
+      "cuda_peak_allocated_MiB": 817.49,
+      "cuda_peak_reserved_MiB": 1004.0
+    },
+    "q4km": {
+      "choice": "unsloth/Qwen3.5-27B-Q4_K_M.gguf",
+      "shape": [
+        101,
+        5120
+      ],
+      "dtype": "torch.bfloat16",
+      "finite": true,
+      "cosine": 0.99722447,
+      "token_mean": 0.99708447,
+      "token_median": 0.99830317,
+      "token_min": 0.96777764,
+      "relative_l2": 0.07446091,
+      "cuda_peak_allocated_MiB": 816.99,
+      "cuda_peak_reserved_MiB": 1078.0
+    },
+    "q80": {
+      "choice": "Qwen3.5-27B-Q8_0.gguf",
+      "shape": [
+        101,
+        5120
+      ],
+      "dtype": "torch.bfloat16",
+      "finite": true,
+      "cosine": 0.99984176,
+      "token_mean": 0.9998377,
+      "token_median": 0.99990693,
+      "token_min": 0.99684167,
+      "relative_l2": 0.01779715,
+      "cuda_peak_allocated_MiB": 817.49,
+      "cuda_peak_reserved_MiB": 1056.0
+    },
+    "fp8": {
+      "choice": "Qwen3.5-27B-FP8",
+      "shape": [
+        101,
+        5120
+      ],
+      "dtype": "torch.bfloat16",
+      "finite": true,
+      "cosine": 0.999216,
+      "token_mean": 0.99917942,
+      "token_median": 0.99949864,
+      "token_min": 0.99407188,
+      "relative_l2": 0.03961637,
+      "cuda_peak_allocated_MiB": 827.39,
+      "cuda_peak_reserved_MiB": 1004.0
+    },
+    "awq": {
+      "choice": "Qwen3.5-27B-AWQ",
+      "shape": [
+        101,
+        5120
+      ],
+      "dtype": "torch.bfloat16",
+      "finite": true,
+      "cosine": 0.98280046,
+      "token_mean": 0.98144255,
+      "token_median": 0.99177877,
+      "token_min": 0.43569213,
+      "relative_l2": 0.18467377,
+      "cuda_peak_allocated_MiB": 835.36,
+      "cuda_peak_reserved_MiB": 1024.0
+    },
+    "gptq": {
+      "choice": "Qwen3.5-27B-GPTQ-Int4",
+      "shape": [
+        101,
+        5120
+      ],
+      "dtype": "torch.bfloat16",
+      "finite": true,
+      "cosine": 0.99308436,
+      "token_mean": 0.99280211,
+      "token_median": 0.99467144,
+      "token_min": 0.95783441,
+      "relative_l2": 0.11742861,
+      "cuda_peak_allocated_MiB": 836.75,
+      "cuda_peak_reserved_MiB": 1024.0
+    }
+  },
+  "gptq_status": "verified after symmetric zero-point fix"
+}

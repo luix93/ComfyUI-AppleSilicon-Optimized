@@ -16,8 +16,8 @@ import logging
 TAG = "[AppleSilicon-Optimized]"
 # The release this pack's regression ran on, and the earlier ones whose guarded
 # sources its checks still accept.
-TESTED_COMFYUI = "0.49.1"
-ACCEPTED_COMFYUI = ("0.47.1", "0.48.2", TESTED_COMFYUI)
+TESTED_COMFYUI = "0.50.0"
+ACCEPTED_COMFYUI = ("0.47.1", "0.48.2", "0.49.1", TESTED_COMFYUI)
 
 _off: dict[str, str] = {}
 _reported = False
@@ -58,7 +58,8 @@ def lines() -> list[str]:
            "(same output, stock speed):"]
     out += [f"  {route}: {reason}" for route, reason in _off.items()]
     if core is not None and core not in ACCEPTED_COMFYUI:
-        earlier = " and ".join(v for v in ACCEPTED_COMFYUI if v != TESTED_COMFYUI)
+        checked = [v for v in ACCEPTED_COMFYUI if v != TESTED_COMFYUI]
+        earlier = ", ".join(checked[:-1]) + " and " + checked[-1]
         out.append(f"This release was tested on ComfyUI {TESTED_COMFYUI} ({earlier} also pass "
                    "its source checks). Updating ComfyUI and this pack turns the routes back on.")
     return out

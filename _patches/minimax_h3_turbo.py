@@ -43,6 +43,7 @@ TAG = "[AppleSilicon-Optimized/H3LoRA]"
 RUNTIME_ATTR = "_asfp8_runtime_lora"
 INJECTION_KEY = "asfp8_h3_turbo"
 MODES = ("fast_runtime", "reference_runtime", "merged")
+ADAPTER_MODE = "asfp8_h3_simple_lora_mode"
 
 _BLOCK_SUFFIXES = (
     "attn.out_proj",
@@ -480,6 +481,7 @@ class AppleSiliconH3LoRA:
         "Turbo validation requires the released complete Turbo layout. "
         "fast_runtime keeps deltas in activation space and cooperates with INT8 "
         "kernels. reference_runtime merges INT8 FC2; merged patches all weights. "
+        "An upstream H3 Acceleration · Simple can choose this stack's runtime. "
         "Does not change the sampler or step count."
     )
     FUNCTION = "apply"
@@ -494,12 +496,15 @@ class AppleSiliconH3LoRA:
             "loras": ("STRING", {
                 "default": "[]", "h3_lora_files": folder_paths.get_filename_list("loras"),
             }),
-            "mode": (list(MODES), {"default": "fast_runtime"}),
+            "mode": (list(MODES), {"default": "fast_runtime", "tooltip":
+                "Used unless H3 Acceleration · Simple upstream sets the adapter mode."}),
         }}
 
     def apply(self, model, loras="[]", mode="fast_runtime"):
         import comfy.utils
         import folder_paths
+        if hasattr(model, "get_attachment"):
+            mode = model.get_attachment(ADAPTER_MODE) or mode
         selections = parse_lora_entries(loras)
         # Check against the current registry as well as resolving the path.
         # JSON/API input must not allow paths outside registered LoRA folders.

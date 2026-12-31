@@ -60,7 +60,7 @@ that boundary.
   Connect one of the Simple/advanced nodes between the H3 model/LoRA loader
   and the guider; use the advanced node for predictor selection, memory tuning,
   or custom numerical settings. [Recipes and usage](../docs/h3-acceleration.md#simple-node)
-  · [Node template](../workflows/h3_acceleration_simple.json)
+  · [Node template](../workflows/advanced/h3_acceleration_simple.json)
   · [Token compatibility and benchmark checks](../benchmarks/m5-ultra-h3-presets.md).
   On the authored five-second 864×480, 20-step check, complete execution was
   **141.7 s** with tokens off, **123.8 s** with Light, and **94.7 s** with Fast.

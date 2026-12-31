@@ -205,7 +205,7 @@ test('Every approximate preset agrees with its measured benchmark settings',asyn
         'Spectrum · fast draft':'h3_spectrum_fast','FirstBlockCache · 0.20':'h3_first_block_cache',
         'SOL Metal · fast':'h3_sol14','SOL Metal + FirstBlockCache':'h3_sol14_cache'};
     for(const [label,file] of Object.entries(fixtures)) {
-        const graph=JSON.parse(await readFile(new URL(`../workflows/${file}.api.json`,import.meta.url),'utf8'));
+        const graph=JSON.parse(await readFile(new URL(`../workflows/api/${file}.api.json`,import.meta.url),'utf8'));
         const reference=Object.values(graph).find(n=>n.class_type==='AppleSiliconH3UnifiedAcceleration').inputs;
         const {c}=await controlsNode();c.preset(label);
         for(const name of Object.keys(reference).filter(k=>['cache_mode','token_reduction','sparse_attention'].includes(k)||
@@ -276,4 +276,26 @@ test('Reference approximation is default-off, independent, serialized and visibl
         c.set('sparse_approximate_references',false);
         assert.equal(c.selectedPreset(),preset);
     }
+});
+test('Spark presets are isolated, respect the workspace ceiling and serialize the actual fraction',async()=>{
+    const {c}=await controlsNode();
+    c.set('sparse_memory_budget_gib',12);
+    for(const pct of [12.5,20,10]) {
+        c.set('token_reduction',true);
+        c.set('sparse_approximate_references',true);
+        const label=`Spark Metal · ${pct}% experimental`;
+        c.preset(label);
+        assert.equal(c.selectedPreset(),label);
+        assert.equal(c.get('sparse_backend'),'spark');
+        assert.equal(c.get('cache_mode'),'disabled');
+        assert.equal(c.get('token_reduction'),false);
+        assert.equal(c.get('sparse_topk_ratio'),pct/100);
+        assert.equal(c.get('sparse_approximate_references'),false);
+        assert.equal(c.get('sparse_memory_budget_gib'),12);
+        assert.equal(c.get('sparse_window_mode'),'step_fraction');
+        assert.equal(c.get('sparse_min_sequence_tokens'),12288);
+    }
+    c.preset('SOL Metal · fast');
+    assert.equal(c.get('sparse_backend'),'int8');
+    assert.equal(c.get('sparse_topk_ratio'),0);
 });

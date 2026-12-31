@@ -97,7 +97,7 @@ def test_live_slot_decode_matches_the_stand_in_byte_for_byte(monkeypatch, mode, 
     def bits(t):
         return t.float().cpu().reshape(-1).view(torch.int32)
     for step in range(steps):
-        seq = 1 if mode == 'single' else rnd.randrange(1, 8 + 1)        # ComfyUI's SPEC_ROWS
+        seq = 1 if mode == 'single' else rnd.randrange(1, SM + 1)
         pending = min(prev_seq, 1) if mode == 'single' else rnd.randrange(0, prev_seq + 1)
         slots = list(range(SM))
         if mode != 'single' and pending:
@@ -208,13 +208,13 @@ def test_kernel_declines_what_it_does_not_cover():
 
 
 @pytest.mark.skipif(not torch.backends.mps.is_available(), reason='requires MPS')
-def test_kernels_decline_more_than_eight_rows_and_the_pytorch_path_still_matches(monkeypatch):
+@pytest.mark.parametrize("key_heads,heads", [(4, 8), (16, 16), (16, 32)])
+def test_full_width_verify_followed_by_single_and_random_trees(monkeypatch, key_heads, heads):
     monkeypatch.setenv('ASFP8_QWEN35_DECODE', '1')
-    if SM <= 8:
-        pytest.skip('this Kitchen has 8 slots')
-    same, ran = patch.compare_paths(16, 16, torch.device('mps'), steps=(('tree', 24),), seed=2, reference=_stand_in(),
+    same, ran = patch.compare_paths(key_heads, heads, torch.device('mps'),
+                                    steps=(('full', 1), ('single', 1), ('tree', 24)), seed=1, reference=_stand_in(),
                                     slot_max=SM, max_rows=SM)
-    assert same and ran < 2 * 24            # steps with more than 8 rows ran the PyTorch live-slot path
+    assert same and ran == 2 * 26
 
 
 @pytest.mark.skipif(not torch.backends.mps.is_available(), reason="needs MPS")
@@ -231,3 +231,15 @@ def test_control_vector_upload_survives_host_reuse():
         ctl.copy_(row, non_blocking=True)
         seen.append(ctl * 1)
     assert [int(t[0]) for t in seen] == list(range(64)) and all(t.eq(t[0]).all() for t in seen)
+
+
+@pytest.mark.skipif(not torch.backends.mps.is_available(), reason='requires MPS')
+@pytest.mark.parametrize('slot_max', [8, 16])
+def test_decode_supports_both_kitchen_slot_layouts(monkeypatch, slot_max):
+    """Use the live-slot baseline for the layout the installed Kitchen does not provide."""
+    monkeypatch.setenv('ASFP8_QWEN35_DECODE', '1')
+    monkeypatch.setattr(patch, '_dead', False)
+    same, ran = patch.compare_paths(4, 8, torch.device('mps'),
+                                    steps=(('full', 3), ('single', 1), ('tree', 16)), seed=25,
+                                    slot_max=slot_max, max_rows=slot_max)
+    assert same and ran == 40

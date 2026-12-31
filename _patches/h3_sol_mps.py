@@ -74,7 +74,7 @@ def check_workspace(tokens, heads, memory_budget_gib=0.0):
 
 
 @functools.lru_cache(maxsize=12)
-def _library(tokens, heads, exact_prefix, schedule, topk_ratio=0.0, protected_ranges=None):
+def _library(tokens, heads, exact_prefix, schedule, topk_ratio=0.0, protected_ranges=None, *, spark=False):
     source = (Path(__file__).parent / "h3_sol_head_major_shaders/int8.metal").read_text()
     for index, (name, value) in enumerate(
         (("N", 1), ("T", tokens), ("H", heads), ("QB", 64))
@@ -127,6 +127,11 @@ def _library(tokens, heads, exact_prefix, schedule, topk_ratio=0.0, protected_ra
             source = source.replace("const bool exact = qb * 64 < p.begin || min((qb + 1) * 64, SOL_T) > p.end;", "const bool exact = sol_protected(qb * 64, min((qb + 1) * 64, SOL_T));")
             protected_blocks = sum((b - a + 63) // 64 for a, b in protected_ranges)
             source = source.replace("float(J - sink)", f"float(J - {protected_blocks}u)")
+    if spark:
+        if not exact_prefix or schedule != "linear" or topk_ratio or protected_ranges is not None:
+            raise ValueError("Invalid Spark shader configuration")
+        from .h3_spark_mps import specialize
+        source = specialize(source)
     # CCV uses a common sparse buffer-index ABI. PyTorch binds positional
     # arguments, so compact the declared buffers independently for each kernel.
     bindings = {}

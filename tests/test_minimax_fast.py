@@ -11,6 +11,62 @@ import torch
 from _patches import minimax_fast as patch
 
 
+@pytest.mark.parametrize("training,grad", [(True, False), (True, True), (False, True)])
+def test_training_uses_original_block_attention_and_mlp(monkeypatch, training, grad):
+    from _patches import int8_linear_kernel_mps as int8
+    monkeypatch.setitem(sys.modules, "comfy.model_management", types.SimpleNamespace(in_training=training))
+    monkeypatch.setattr(patch, "_orig_block", None)
+    monkeypatch.setattr(patch, "_orig_attn", None)
+    monkeypatch.setattr(patch, "_block_dead", False)
+    monkeypatch.setattr(patch, "_attn_dead", False)
+    monkeypatch.setattr(patch, "_dead", False)
+    seen = []
+
+    class Block:
+        def adaln_proj(self, _t):
+            pytest.fail("inference block reached")
+
+        def forward(self, x, t_emb, mod_segments, rope_freqs,
+                    transformer_options=None, attention=None):
+            assert patch._CROSS_BLOCK_KEY not in transformer_options
+            seen.append("block")
+            return x * 2
+
+    class Attention:
+        def forward(self, x, rope_freqs=None, transformer_options=None):
+            seen.append("attention")
+            return x * 3
+
+    class MLP:
+        def forward(self, x):
+            seen.append("mlp")
+            return x * 5
+
+    class NoKernel:
+        def __getattr__(self, _name):
+            pytest.fail("inference attention reached")
+
+    m = types.SimpleNamespace(DiTBlock=Block, Attention=Attention, MLP=MLP)
+    monkeypatch.setattr(patch, "_kernel", NoKernel())
+    monkeypatch.setattr(int8, "int8_mlp_bridge", lambda *args: pytest.fail("inference MLP reached"))
+    patch._install_block_fusion(m)
+    patch._install_attention_fusion(m)
+    patch._install_mlp_bridge(m)
+    x = torch.ones(1, requires_grad=True)
+    with torch.set_grad_enabled(grad):
+        opts = {patch._CROSS_BLOCK_KEY: object()}
+        y = Block().forward(x, None, [], x, opts)
+        y = Attention().forward(y, rope_freqs=x, transformer_options=opts)
+        y = MLP().forward(y)
+        assert not patch._eligible(None, None, None, None, None, None)
+    assert seen == ["block", "attention", "mlp"] and y.item() == 30
+    assert y.requires_grad == grad
+    if grad:
+        y.backward()
+        assert x.grad.item() == 30
+
+
+@torch.no_grad()
 def test_block_replacement_attention_keyword_and_custom_callable(monkeypatch):
     calls = []
 
@@ -120,6 +176,7 @@ def test_cross_block_links_are_weak_and_idempotent():
     assert not hasattr(model.blocks[-1], "_asfp8_next_block")
 
 
+@torch.no_grad()
 def test_mlp_bridge_wrapper_routes_and_falls_back(monkeypatch):
     from _patches import int8_linear_kernel_mps as int8_patch
 
@@ -234,6 +291,7 @@ def test_attention_layout_rope_matches_existing_qkv_kernel_bit_exact():
 
 
 @requires_dit_mps
+@torch.no_grad()
 def test_h3_fused_attention_releases_large_inputs_before_output_projection(
     monkeypatch,
 ):
@@ -313,6 +371,7 @@ def test_h3_fused_attention_releases_large_inputs_before_output_projection(
 
 
 @requires_dit_mps
+@torch.no_grad()
 def test_int8_qkv_epilogue_skips_separate_norm_rope(monkeypatch):
     """A successful native epilogue must not run the old Q/K post-pass."""
     from _patches import int8_linear_kernel_mps as int8_patch

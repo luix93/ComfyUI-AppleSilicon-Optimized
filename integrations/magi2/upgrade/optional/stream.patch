@@ -1,0 +1,209 @@
+--- a/backend/stream.py
++++ b/backend/stream.py
+@@ -47,14 +47,24 @@
+     return load_config(str(Path(__file__).with_name("magi2.json")))
+ 
+ 
+-def chunks(sizes, step):
++def chunks(sizes, step, prepare=None):
+     """Contiguous token intervals with their modality and corresponding RMSNorm sizes."""
+     start = 0
++    partitions = getattr(prepare, "partitions", None)
+     for i, size in enumerate(sizes):
+-        for offset in range(0, size, step):
+-            n = min(size - offset, step)
+-            yield slice(start + offset, start + offset + n), i, [n if j == i else 0 for j in range(len(sizes))]
+-        start += size
++        parts = partitions(size, step) if partitions is not None else step
++        if isinstance(parts, int):
++            parts = (min(size - off, step) for off in range(0, size, step))
++        for n in parts:
++            yield slice(start, start + n), i, [n if j == i else 0 for j in range(len(sizes))]
++            start += n
++
++
++def _projection_parts(rows, step, prepare):
++    # Some MPS providers can batch full projections while preserving a short
++    # last chunk's original matmul and reduction order.
++    partitions = getattr(prepare, "partitions", None)
++    return partitions(len(rows), step) if partitions is not None else step
+ 
+ 
+ def _projection(x, weight, *, out=None):
+@@ -87,6 +97,7 @@
+         weight = self.weight_for(0, x.device, prepare)
+         out = x.new_empty(len(x), self.out_features)
+         need_rotate = self.matrix.rotated and not rotated
++        step = _projection_parts(x, step, prepare)
+         for src, dst in zip(x.split(step), out.split(step)):
+             _projection(rotate(src) if need_rotate else src, weight, out=dst)
+         return out
+@@ -137,9 +148,14 @@
+         left = gate_up.weight_for(i, x.device, prepare)
+         right = down.weight_for(i, x.device, prepare)
+         step = (options.mps_projection_rows or options.token_chunk) if prepare else options.token_chunk
++        step = _projection_parts(rows, step, prepare)
+         for a, b in zip(rows.split(step), dst.split(step)):
+             pair = _projection(rotate(a) if need_rotate else a, left)
+-            if fuse_rot:
++            activation = getattr(prepare, "activate", None) if p.rotated and p.fmt == "convrot_w4a4" else None
++            projected = activation(pair) if activation is not None else None
++            if projected is not None:
++                del pair
++            elif fuse_rot:
+                 projected = swiglu7_rotate(pair, fast=True)
+                 del pair
+             else:
+@@ -268,7 +284,8 @@
+     maps = None
+     if gather and (H, E, d) == (16, 256, 512) and rows <= 65536 and options.token_chunk >= 2048:
+         from .mps import route_heads
+-        maps = route_heads(src, routing, bias, moe.route_scale)
++        router = getattr(options.mps_linear, "route_heads", route_heads)
++        maps = router(src, routing, bias, moe.route_scale)
+     for h in range(H):
+         interrupt()
+         head = src[:, h]
+@@ -284,7 +301,7 @@
+             tokens, weights = order // moe.top_k, weights.flatten()[order]
+             del scores, flat, ids
+         if gate.rotated:
+-            head = rotate(head)
++            head = getattr(options.mps_linear, "rotate_head", rotate)(head)
+         acc = (src.new_empty(rows * 8, d) if gather else
+                torch.zeros(rows, d, device=src.device, dtype=torch.float32))
+         spans = [(h*E+i, h*E+min(E, i+batch)) for i in range(0, E, batch) if any(counts[i:i+batch])]
+@@ -304,7 +321,9 @@
+             begin = end
+         if gather:
+             from .mps import reduce_experts
+-            out[:, h].copy_(reduce_experts(acc, weights, order))
++            reduce = getattr(options.mps_linear, "reduce_head", None)
++            if reduce is None or not reduce(acc, weights, order, out[:, h]):
++                out[:, h].copy_(reduce_experts(acc, weights, order))
+         else:
+             out[:, h].copy_(acc)
+         del acc, head, order
+@@ -384,20 +403,30 @@
+ 
+ 
+ def _mlp(module, x, ctx, options, interrupt, staging=None):
+-    for sl, _, sizes in chunks(ctx.sizes, options.token_chunk):
+-        x[sl].copy_(module.pre_norm(x[sl], sizes, fast=options.fast_grouped_mm))
+-    if isinstance(module, m.MLP):
+-        return _ffn(x, module.gate_up_proj, module.down_proj, ctx.sizes, options)
+-    pre_rotated = all(
++    dense = isinstance(module, m.MLP)
++    pre_rotated = not dense and all(
+         (p.matrix.fmt == "int8_tensorwise" or (x.device.type == "mps" and options.fast_grouped_mm
+                 and p.matrix.fmt == "convrot_w4a4")) and p.matrix.rotated
+         for p in (module.split_linear, module.shared_gate_up_proj, module.modality_gate_up_proj)
+     )
+-    if pre_rotated:
+-        for sl, _, _ in chunks(ctx.sizes, options.token_chunk):
+-            x[sl].copy_(rotate(x[sl]))
+-    routed = _experts(module.moe_mlp, module.split_linear(x, options.token_chunk, rotated=pre_rotated),
+-                      options, interrupt, staging=staging)
++    combine = getattr(options.mps_linear, "normalized_mlp", None) if pre_rotated else None
++    prepared = combine(module, x, ctx) if combine is not None else None
++    if prepared is not None:
++        x = prepared
++    else:
++        for sl, _, sizes in chunks(ctx.sizes, options.token_chunk):
++            x[sl].copy_(module.pre_norm(x[sl], sizes, fast=options.fast_grouped_mm))
++        if dense:
++            return _ffn(x, module.gate_up_proj, module.down_proj, ctx.sizes, options)
++        if pre_rotated:
++            for sl, _, _ in chunks(ctx.sizes, options.token_chunk):
++                x[sl].copy_(rotate(x[sl]))
++    split = options.mps_linear if getattr(options.mps_linear, "prepare_split", False) else None
++    step = (options.mps_projection_rows or options.token_chunk) if split else options.token_chunk
++    expanded = (module.split_linear(x, step, rotated=pre_rotated, prepare=split) if split else
++                module.split_linear(x, step, rotated=pre_rotated))
++    routed = _experts(module.moe_mlp, expanded, options, interrupt, staging=staging)
++    del expanded
+     routed = module.merge_linear(routed, options.mps_projection_rows or options.token_chunk,
+                                  prepare=options.mps_linear)
+     shared = _ffn(x, module.shared_gate_up_proj, module.shared_down_proj, [len(x)], options,
+@@ -424,7 +453,7 @@
+     # every token's unnormalized QKV is expensive at 720p.
+     active = -1
+     step = options.mps_projection_rows or options.token_chunk
+-    for sl, kind, sizes in chunks(ctx.sizes, step):
++    for sl, kind, sizes in chunks(ctx.sizes, step, options.mps_linear):
+         idx = kind if a.linear_qkv.num_modality > 1 else 0
+         if idx != active:
+             w = a.linear_qkv.weight_for(idx, x.device, options.mps_linear if idx == 0 else None)
+@@ -432,7 +461,10 @@
+         rows = a.pre_norm(x[sl], sizes, fast=options.fast_grouped_mm)
+         # MPS selects a different FP32 reduction for a short final GEMM.
+         # Preserve the original gate batches even for wide INT8 products.
+-        if step > options.token_chunk and len(rows) > options.token_chunk:
++        gate = getattr(options.mps_linear, "attention_gate", None)
++        if gate is not None and gate(a, rows, sizes, gates[sl]):
++            pass
++        elif step > options.token_chunk and len(rows) > options.token_chunk:
+             for sub, _, parts in chunks(sizes, options.token_chunk):
+                 gates[sl][sub].copy_(a.linear_g(rows[sub].float(), parts).sigmoid_())
+         else:
+@@ -458,13 +490,20 @@
+     del q, k, v
+     # x is scratch owned by this branch. Reuse it for the output projection.
+     active = -1
+-    for sl, kind, _ in chunks(ctx.sizes, step):
++    for sl, kind, _ in chunks(ctx.sizes, step, options.mps_linear):
+         idx = kind if a.linear_proj.num_modality > 1 else 0
+         if idx != active:
+             w = a.linear_proj.weight_for(idx, x.device, options.mps_linear if idx == 0 else None)
+             active = idx
+         pos = sl if in_order else ctx.perm[sl]
+         part = None
++        if in_order and a.linear_proj.matrix.rotated:
++            gate_output = getattr(options.mps_linear, "gate_output", None)
++            if gate_output is not None:
++                part = gate_output(attended[pos], gates[sl])
++                if part is not None:
++                    _projection(part, w, out=x[sl])
++                    continue
+         if in_order:
+             from .mps import apply_attention_gate
+             part = apply_attention_gate(attended[pos], gates[sl])
+@@ -494,14 +533,22 @@
+         batch_residual = hidden.device.type == "mps" and options.fast_grouped_mm and layer.n == 4
+         if batch_residual:
+             from .mps import finish_residual, sinkhorn4
++        # A local, opt-in projection provider can preserve the original 2048-row
++        # FP32 reductions while keeping their normalized input in GPU registers.
++        plan = getattr(options.mps_linear, "layer_plan", None) if batch_residual else None
++        native = plan(ctx, options, hidden, i) if plan is not None else None
++        if native is not None:
++            options = replace(options, mps_projection_rows=native.projection_rows, mps_linear=native)
+         for is_attn, branch in ((True, layer.mhc_attn), (False, layer.mhc_mlp)):
+             interrupt()
+             x = hidden.new_empty((len(s), cfg.hidden_size))
+             post = hidden.new_empty(len(s), layer.n)
+             res = hidden.new_empty((len(s), layer.n, layer.n),
+                                    dtype=torch.float32 if batch_residual else hidden.dtype)
+-            for sl, _, sizes in chunks(ctx.sizes, options.token_chunk):
+-                post[sl], res[sl], x[sl] = branch.pre(s[sl], SimpleNamespace(sizes=sizes), defer=batch_residual)
++            prepared = native is not None and native.residual_input(branch, s, ctx, post, res, x)
++            if not prepared:
++                for sl, _, sizes in chunks(ctx.sizes, options.token_chunk):
++                    post[sl], res[sl], x[sl] = branch.pre(s[sl], SimpleNamespace(sizes=sizes), defer=batch_residual)
+             if batch_residual:
+                 normalized = sinkhorn4(res, branch.SINKHORN_ITERS, branch.EPS)
+                 res = (normalized if normalized is not None else branch.normalize_residual(res)).to(hidden.dtype)
+@@ -509,9 +556,10 @@
+             out = (_attention(layer.attention, x, rope, ctx, options) if is_attn
+                    else _mlp(layer.mlp, x, ctx, options, interrupt, staging=staging))
+             del x
+-            for sl, _, _ in chunks(ctx.sizes, options.token_chunk):
+-                if not batch_residual or not finish_residual(s[sl], out[sl], post[sl], res[sl]):
+-                    s[sl].copy_(branch.post(s[sl], out[sl], post[sl], res[sl]))
++            if not prepared or not finish_residual(s, out, post, res):
++                for sl, _, _ in chunks(ctx.sizes, options.token_chunk):
++                    if not batch_residual or not finish_residual(s[sl], out[sl], post[sl], res[sl]):
++                        s[sl].copy_(branch.post(s[sl], out[sl], post[sl], res[sl]))
+             del out, res, post
+     return hidden
+ 

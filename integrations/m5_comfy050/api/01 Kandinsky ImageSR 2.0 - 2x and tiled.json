@@ -1,0 +1,315 @@
+{
+  "3": {
+    "inputs": {
+      "image": "M5-Demos/owl-small.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Load Image"
+    }
+  },
+  "20": {
+    "inputs": {
+      "filename_prefix": "M5-Tests/ImageSR",
+      "images": [
+        "24:18",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Image"
+    }
+  },
+  "21": {
+    "inputs": {
+      "compare_view": {
+        "__value__": [
+          "",
+          ""
+        ]
+      },
+      "image_a": [
+        "3",
+        0
+      ],
+      "image_b": [
+        "20",
+        0
+      ]
+    },
+    "class_type": "ImageCompare",
+    "_meta": {
+      "title": "Compare Images"
+    }
+  },
+  "24:1": {
+    "inputs": {
+      "unet_name": "Kandinsky-ImageSR-2.0-INT8-ConvRot.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Load Diffusion Model"
+    }
+  },
+  "24:2": {
+    "inputs": {
+      "vae_name": "ae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE (FLUX.1)"
+    }
+  },
+  "24:4": {
+    "inputs": {
+      "value": 2
+    },
+    "class_type": "PrimitiveFloat",
+    "_meta": {
+      "title": "Float (Scale)"
+    }
+  },
+  "24:5": {
+    "inputs": {
+      "value": 256
+    },
+    "class_type": "PrimitiveInt",
+    "_meta": {
+      "title": "Int (Tile overlap)"
+    }
+  },
+  "24:11": {
+    "inputs": {
+      "scale": [
+        "24:4",
+        0
+      ],
+      "creativity": 4
+    },
+    "class_type": "KandinskyImageSRScheduler",
+    "_meta": {
+      "title": "Kandinsky ImageSR Scheduler"
+    }
+  },
+  "24:6": {
+    "inputs": {
+      "upscale_method": "bicubic",
+      "scale_by": [
+        "24:4",
+        0
+      ],
+      "image": [
+        "3",
+        0
+      ]
+    },
+    "class_type": "ImageScaleBy",
+    "_meta": {
+      "title": "Upscale Image By"
+    }
+  },
+  "24:7": {
+    "inputs": {
+      "tile_width": 1024,
+      "tile_height": 1024,
+      "overlap": [
+        "24:5",
+        0
+      ],
+      "image": [
+        "24:6",
+        0
+      ]
+    },
+    "class_type": "SplitImageToTileList",
+    "_meta": {
+      "title": "Split Image into List of Tiles"
+    }
+  },
+  "24:19": {
+    "inputs": {
+      "switch": false,
+      "on_false": [
+        "24:6",
+        0
+      ],
+      "on_true": [
+        "24:7",
+        0
+      ]
+    },
+    "class_type": "ComfySwitchNode",
+    "_meta": {
+      "title": "If/Else Switch (Tiling)"
+    }
+  },
+  "24:8": {
+    "inputs": {
+      "image": [
+        "24:6",
+        0
+      ]
+    },
+    "class_type": "GetImageSize",
+    "_meta": {
+      "title": "Get Image/Mask Size"
+    }
+  },
+  "24:10": {
+    "inputs": {},
+    "class_type": "ConditioningEmpty",
+    "_meta": {
+      "title": "Empty Conditioning"
+    }
+  },
+  "24:12": {
+    "inputs": {
+      "sampler_name": "euler"
+    },
+    "class_type": "KSamplerSelect",
+    "_meta": {
+      "title": "KSamplerSelect"
+    }
+  },
+  "24:9": {
+    "inputs": {
+      "pixels": [
+        "24:19",
+        0
+      ],
+      "vae": [
+        "24:2",
+        0
+      ]
+    },
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "VAE Encode"
+    }
+  },
+  "24:14": {
+    "inputs": {
+      "model": [
+        "24:25",
+        0
+      ],
+      "conditioning": [
+        "24:10",
+        0
+      ]
+    },
+    "class_type": "BasicGuider",
+    "_meta": {
+      "title": "Basic Guider"
+    }
+  },
+  "24:13": {
+    "inputs": {},
+    "class_type": "DisableNoise",
+    "_meta": {
+      "title": "DisableNoise"
+    }
+  },
+  "24:15": {
+    "inputs": {
+      "noise": [
+        "24:13",
+        0
+      ],
+      "guider": [
+        "24:14",
+        0
+      ],
+      "sampler": [
+        "24:12",
+        0
+      ],
+      "sigmas": [
+        "24:11",
+        0
+      ],
+      "latent_image": [
+        "24:9",
+        0
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "SamplerCustomAdvanced"
+    }
+  },
+  "24:16": {
+    "inputs": {
+      "samples": [
+        "24:15",
+        0
+      ],
+      "vae": [
+        "24:2",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "24:17": {
+    "inputs": {
+      "final_width": [
+        "24:8",
+        0
+      ],
+      "final_height": [
+        "24:8",
+        1
+      ],
+      "overlap": [
+        "24:5",
+        0
+      ],
+      "image_list": [
+        "24:16",
+        0
+      ]
+    },
+    "class_type": "ImageMergeTileList",
+    "_meta": {
+      "title": "Merge List of Tiles to Image"
+    }
+  },
+  "24:18": {
+    "inputs": {
+      "method": "wavelet",
+      "source_stats": "per_frame",
+      "strength": 1,
+      "image_target": [
+        "24:17",
+        0
+      ],
+      "image_ref": [
+        "3",
+        0
+      ]
+    },
+    "class_type": "ColorTransfer",
+    "_meta": {
+      "title": "Transfer Color"
+    }
+  },
+  "24:25": {
+    "inputs": {
+      "precision": "INT8 ConvRot · fast",
+      "model": [
+        "24:1",
+        0
+      ]
+    },
+    "class_type": "AppleSiliconImageSRPrecision",
+    "_meta": {
+      "title": "ImageSR Precision (Apple Silicon)"
+    }
+  }
+}

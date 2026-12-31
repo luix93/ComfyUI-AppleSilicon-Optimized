@@ -34,7 +34,7 @@ import sys
 
 import torch
 
-from . import torch_attention
+from . import attn_router_mps, torch_attention
 
 TAG = "[AppleSilicon-Optimized/krea2_fast]"
 
@@ -163,12 +163,17 @@ def _fast_attn_forward(self, x, freqs=None, mask=None, transformer_options={}):
         # Native GQA: k/v stay at Hkv heads; flash41 groups them in-kernel.
         # Prefer the v2 per-simdgroup kernel where its Lk % 128 gate allows
         # (kill switch shared with the router: ASFP8_ATTN_NA=0).
-        if torch_attention.supports(q, k, v, Hq, skip_reshape=True):
+        out = None
+        if attn_router_mps.automatic_int8(transformer_options):
+            from . import int8_attention_mps
+            out = int8_attention_mps.try_auto(q, k, v, Hq, skip_reshape=True,
+                skip_output_reshape=True, enable_gqa=Hq != Hkv)
+        if out is None and torch_attention.supports(q, k, v, Hq, skip_reshape=True):
             out = _query_tile32(self, q, k, v)
             if out is None:
                 out = torch_attention.sdpa(q, k, v, scale=D ** -0.5,
                                            enable_gqa=Hq != Hkv)
-        elif (os.environ.get("ASFP8_ATTN_NA", "1") == "1" and not _na_dead
+        elif (out is None and os.environ.get("ASFP8_ATTN_NA", "1") == "1" and not _na_dead
                 and hasattr(_fa41, "flash_fwd_na")):
             try:
                 out = _fa41.flash_fwd_na(
@@ -177,7 +182,7 @@ def _fast_attn_forward(self, x, freqs=None, mask=None, transformer_options={}):
             except Exception:
                 _na_dead = True   # latch: don't re-attempt the compile per call
                 out = _fa41.flash_fwd_bf16(q, k, v, D ** -0.5, False, 0, 0, _BF16S)
-        else:
+        elif out is None:
             out = _fa41.flash_fwd_bf16(q, k, v, D ** -0.5, False, 0, 0, _BF16S)
     except Exception:
         return _orig_forward(self, x, freqs=freqs, mask=mask,

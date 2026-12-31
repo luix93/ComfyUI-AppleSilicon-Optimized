@@ -1,0 +1,137 @@
+{
+  "baseline": "cf82f2ac9899a04303c1b7cdbbfb17e5c74d0733",
+  "latest": "507b58302b1a4c466d64be50aca5173c88c30da6",
+  "registries": [
+    {
+      "all_nodes": 1121,
+      "boot_s": 5.051,
+      "checks": {
+        "image": {
+          "pixels": "f445effeee3d9b4a014f55de80cb983c233c5bbcfd8fe043085b77b6891db71f",
+          "rgb": [
+            223,
+            207,
+            191
+          ]
+        }
+      },
+      "comfyui": "0.50.0",
+      "core": "cf82f2ac9899a04303c1b7cdbbfb17e5c74d0733",
+      "device": "mps",
+      "frontend": null,
+      "magi_nodes": 12,
+      "manager": "V4.7",
+      "package_nodes": 28,
+      "torch": "2.15.0"
+    },
+    {
+      "all_nodes": 1121,
+      "boot_s": 4.691,
+      "checks": {
+        "image": {
+          "pixels": "f445effeee3d9b4a014f55de80cb983c233c5bbcfd8fe043085b77b6891db71f",
+          "rgb": [
+            223,
+            207,
+            191
+          ]
+        },
+        "mask": {
+          "pixels": "49a53097e8525ac3be26daa62d37fb104cbec30fe415e86c213d48e32a9963cc",
+          "rgb": [
+            191,
+            191,
+            191
+          ]
+        }
+      },
+      "comfyui": "0.50.0",
+      "core": "507b58302b1a4c466d64be50aca5173c88c30da6",
+      "device": "mps",
+      "frontend": null,
+      "magi_nodes": 12,
+      "manager": "V4.7",
+      "package_nodes": 28,
+      "torch": "2.15.0"
+    },
+    {
+      "all_nodes": 1121,
+      "boot_s": 5.066,
+      "checks": {
+        "image": {
+          "pixels": "f445effeee3d9b4a014f55de80cb983c233c5bbcfd8fe043085b77b6891db71f",
+          "rgb": [
+            223,
+            207,
+            191
+          ]
+        },
+        "mask": {
+          "pixels": "49a53097e8525ac3be26daa62d37fb104cbec30fe415e86c213d48e32a9963cc",
+          "rgb": [
+            191,
+            191,
+            191
+          ]
+        }
+      },
+      "comfyui": "0.50.0",
+      "core": "507b58302b1a4c466d64be50aca5173c88c30da6",
+      "device": "mps",
+      "frontend": null,
+      "magi_nodes": 12,
+      "manager": "V4.8",
+      "package_nodes": 28,
+      "torch": "2.15.0"
+    }
+  ],
+  "core_changed_offline_interfaces": [
+    "ImageInvert",
+    "Morphology"
+  ],
+  "same_package_interfaces": 28,
+  "matching_startup_messages": 57,
+  "workflow_cases": 81,
+  "unchanged_after_initialization": 79,
+  "same_missing": [
+    {
+      "group": "pack",
+      "file": "h3_speed3.json",
+      "missing": [
+        "MiniMaxH3SPEEDSampler"
+      ]
+    },
+    {
+      "group": "pack",
+      "file": "h3_speed_calibration.json",
+      "missing": [
+        "MiniMaxH3HarvestToConfig"
+      ]
+    }
+  ],
+  "direct3d_settled_pairs": 3,
+  "magi2_graphs": 31,
+  "magi2_links": 305,
+  "tests": {
+    "pack_default_passed": 2670,
+    "pack_default_skipped": 297,
+    "pack_opt_in_subset_passed": 518,
+    "frontend_passed": 28,
+    "comfy_image_passed": 12,
+    "magi2_passed": 64,
+    "magi2_cuda_skipped": 2,
+    "magispark": {
+      "device": "Apple M5 Ultra",
+      "torch": "2.15.0",
+      "selector": true,
+      "analytical": true,
+      "topk_per_head": true,
+      "group_order": true,
+      "dense_suffix": true,
+      "replay_equal": true,
+      "fused_vs_external_sink_rel": 0.0016234837239608169,
+      "vs_fp32_sparse_rel": 0.00824800319969654,
+      "lse_mae": 0.002211274579167366
+    }
+  }
+}

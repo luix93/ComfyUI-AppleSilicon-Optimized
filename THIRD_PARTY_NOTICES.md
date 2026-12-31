@@ -1,8 +1,41 @@
 # Third-party notices
 
+## MiniMax pi-H3 1.5
+
+The [pi-H3 integration](_patches/pi_h3) uses portions of
+[ComfyUI-piFlow 1.4.4 by Hansheng Chen](https://github.com/Lakonik/ComfyUI-piFlow/tree/d36494a309254a44c175b558abc7cd0719e78082),
+copyright 2025–2026 Hansheng Chen. See the [Apache 2.0 license](third_party/ComfyUI-piFlow-Apache-2.0.txt).
+The DWD and Sol heads and scheduler retain the upstream implementation.
+The adapter loader specializes the upstream code for native H3 ConvRot weights.
+The Apple Silicon controls reuse the pack's H3 acceleration presets.
+Model files are separate and subject to their publishers’ terms.
+
 ## Distribution scope and inventory
 
-The complete bundle is distributed under **GPL-3.0**, selecting version 3 of
+The [ComfyUI 0.50 examples](integrations/m5_comfy050/README.md) adapt
+[Comfy Org workflow templates](https://github.com/Comfy-Org/workflow_templates)
+from the installed templates package 0.11.145 and JSON package 0.1.168.
+The [MIT license and copyright notice](integrations/m5_comfy050/LICENSE-templates)
+are included. The benchmark SDForcer graph and ray-marching behavior derive from
+[ComfyUI’s SDForcer integration](https://github.com/Comfy-Org/ComfyUI/pull/18610).
+The local implementation and changes ship under the [pack license](LICENSE).
+The original example media is separate from the model weights. Publishers'
+model terms still apply. The [file list](integrations/m5_comfy050/models.md)
+identifies the sources and the one locally supplied encoder.
+
+The separate, opt-in [MAGI-2 companion](integrations/magi2/README.md) includes
+the Apple Silicon port of [ComfyUI-MAGI2Wrapper](https://github.com/mesmerlord/ComfyUI-MAGI2Wrapper)
+at revision `e093f1b4`. The MAGI materials carry their
+[own license](integrations/magi2/LICENSE), [NOTICE](integrations/magi2/NOTICE),
+[modifications](integrations/magi2/MODIFIED.md) and
+[third-party notices](integrations/magi2/THIRD_PARTY_LICENSES.md).
+The optional [UniPC2 solver](integrations/magi2/UNIPC.md#implementation-and-tests)
+follows the paired BH2 method and audio scheduling in
+[alisson-anjos/MAGI-2-ComfyUI at `a79a0ca5`](https://github.com/alisson-anjos/MAGI-2-ComfyUI/tree/a79a0ca5eb4339a11a14d3ae09f01cd1c369d10e).
+See also the [Metal source credits](integrations/magi2/README.md#source-and-terms).
+Copyright © 2026 SANDAI PTE. LIMITED. All rights reserved.
+
+The Apple Silicon pack is distributed under **GPL-3.0**, selecting version 3 of
 Spectrum's GPL-3.0-or-later grant and retaining ComfyUI's GPL-3.0 terms. Root `LICENSE` is the full GPL text; `LICENSE-BUNDLED`
 is retained as a compatibility copy. Original permissive notices below remain
 in force for their respective portions. Neither moving code behind an internal
@@ -149,6 +182,21 @@ identical masks without GPU readback. Apache 2.0 license
 terms are reproduced in [_patches/seedvr2_assets/LICENSE](_patches/seedvr2_assets/LICENSE).
 The LTX RMSNorm reduction in `_patches/ltx25_fast.metal` follows the same
 PyTorch/MLX convention and license notices referenced above.
+
+## Spark Metal for MiniMax H3
+
+Our implementation of the grouping and weighting algorithms follows
+Zecheng Tang et al., [Spark-H3, Adaptive Block Sparse Attention for Video
+Diffusion Models](https://arxiv.org/abs/2611.24256). The M5 planner, router,
+packing, diagnostics and CPU reference are implemented in this repository.
+The paper is a research reference. No author code or weights are bundled.
+
+`_patches/h3_spark_shaders/selected.metal` and the shared SOL kernel adapt
+the CCV-derived implementation below. The Spark variant uses INT8 packed
+operands, tile-local probability scales and per-row weighted summaries.
+See the [CCV BSD-3-Clause notice](third_party/ccv-BSD-3-Clause.txt).
+`_patches/h3_spark_shaders/fragments.metal` reuses our M5 MAGI-2 layout
+based on Cider's SIMD mapping. See the [Cider MIT notice](third_party/cider-MIT.txt).
 
 ## Pack-owned H3 accelerator derivatives
 

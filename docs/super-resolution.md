@@ -68,9 +68,9 @@ VideoToolbox/Vision optical flow, rather than DLSSMac studio's independent-frame
 preview path. This is separate from temporal DLSS Super Resolution (`.srmodel`).
 
 Ready-to-load workflows: [image](../workflows/apple_silicon_vsr_neural_image.json)
-and [video](../workflows/apple_silicon_vsr_neural_video.json). Matching `.api.json`
-files are provided for API execution. Select your own source image/video when
-using these outside the original shared install.
+and [video](../workflows/apple_silicon_vsr_neural_video.json). Choose your own
+source in the loader before queuing. The [API examples](../workflows/api/)
+use `your-image.png` and `your-video.mp4` as placeholders.
 
 ### Two-stage validation, 2026-09-28
 

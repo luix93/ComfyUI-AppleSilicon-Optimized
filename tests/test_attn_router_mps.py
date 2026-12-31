@@ -21,6 +21,32 @@ requires_router = pytest.mark.skipif(
 )
 
 
+@pytest.mark.parametrize("training,grad", [(True, False), (True, True), (False, True)])
+@pytest.mark.parametrize("masked", [False, True])
+def test_router_preserves_training_arguments(monkeypatch, training, grad, masked):
+    import sys
+    from types import SimpleNamespace
+
+    monkeypatch.setitem(sys.modules, "comfy.model_management", SimpleNamespace(in_training=training))
+    q = SimpleNamespace(device=torch.device("mps"), requires_grad=grad and not masked)
+    mask = SimpleNamespace(requires_grad=grad) if masked else None
+    opts = {"optimized_attention_override": object()}
+    preference, output = object(), object()
+
+    def original(query, key, value, heads, **kwargs):
+        assert query is key is value is q and heads == 4
+        assert kwargs["preferred_attention"] is preference
+        assert kwargs["transformer_options"] is opts
+        assert kwargs["mask"] is mask and kwargs["skip_reshape"]
+        return output
+
+    monkeypatch.setattr(patch, "_default" if not masked else "_default_masked", original)
+    with torch.set_grad_enabled(grad):
+        result = patch._router_tensors(q, q, q, 4, mask=mask, skip_reshape=True,
+                                       transformer_options=opts, preferred_attention=preference)
+    assert result is output
+
+
 def test_install_noop_without_flag(monkeypatch):
     monkeypatch.delenv("ASFP8_ATTN_ROUTER", raising=False)
     monkeypatch.setattr(patch, "_installed", False, raising=False)

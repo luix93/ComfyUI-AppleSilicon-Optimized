@@ -5,6 +5,7 @@
     {
       "id": 1,
       "type": "LoadVideo",
+      "title": "Choose your video",
       "pos": [
         30,
         120
@@ -31,7 +32,7 @@
         "Node name for S&R": "LoadVideo"
       },
       "widgets_values": [
-        "video/MiniMax_H3_00024_.mp4 [output]"
+        "your-video.mp4"
       ]
     },
     {

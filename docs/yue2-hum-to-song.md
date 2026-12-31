@@ -1,8 +1,10 @@
 # YuE2 Hum-to-Song — separate Apple Silicon workflow
 
-Import [audio_yue2_hum_to_song.json](../workflows/audio_yue2_hum_to_song.json).
+This historical example is available in the December 20 snapshot. It uses no Apple Silicon workflow nodes.
+
+Import [audio_yue2_hum_to_song.json](https://github.com/luix93/ComfyUI-AppleSilicon-Optimized/blob/f142d3cc161a1738545486f6043ea57ead167a80/workflows/audio_yue2_hum_to_song.json).
 The existing Mothersuperior instrumental workflow is unchanged.
-An [API version](../workflows/audio_yue2_hum_to_song.api.json) is also provided;
+An [API version](https://github.com/luix93/ComfyUI-AppleSilicon-Optimized/blob/f142d3cc161a1738545486f6043ea57ead167a80/workflows/audio_yue2_hum_to_song.api.json) is also provided;
 set its audio filename to an uploaded recording before submitting it.
 
 ## Required nodes and models

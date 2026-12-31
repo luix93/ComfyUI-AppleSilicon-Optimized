@@ -4,20 +4,26 @@ Connect this node between the H3 model loader/LoRA loader and the guider. Each m
 
 ## Simple node
 
-Use **H3 Acceleration · Simple** for three standard dropdowns, a reference/guide approximation switch and a
+Use **H3 Acceleration · Simple** for four standard dropdowns, a reference/guide approximation switch and a
 logging switch. It is compact on first placement in Nodes 2.0 and the classic canvas;
 there are no hidden controls or expandable panels. It shares the advanced
 node's implementation and keeps each selected mechanism independent.
 
 | Selector | Recipes |
 |---|---|
-| Temporal cache | Off; MotionCache protected / balanced; FirstBlockCache protected / fast; Spectrum protected / fast draft |
-| Attention acceleration | Off; SOL Metal conservative / balanced / fast / hybrid fast / top-k wide / top-k all-step draft; Dense Metal protected / balanced / full experimental; VSA Metal · FastH3 Omni (128) |
+| Temporal cache | Off, Forecast Cache · 0.20, MotionCache protected / balanced, FirstBlockCache protected / fast, Spectrum protected / fast draft |
+| Downstream LoRA mode | Use LoRA node, fast_runtime, reference_runtime or merged |
+| Attention acceleration | [Use ComfyUI setting](int8-attention.md), Off, SOL Metal conservative / balanced / fast / hybrid fast / top-k wide / top-k all-step draft, Dense Metal protected / balanced / full experimental, VSA Metal · FastH3 Omni (128), [Spark Metal](#spark-metal-for-standard-h3-video) 12.5% / 20% / 10% experimental |
 | Token reduction | Off; Protected / Balanced / Light / Fast protected / Fast aggressive (experimental) |
 
-Defaults: **MotionCache balanced**, **sparse Off**, **tokens Off**, **Detailed logs Off**, **Approximate reference / guide attention Off**.
+New nodes start with **MotionCache balanced**, **Use ComfyUI setting** for attention, **Use LoRA node** and the remaining controls off. Existing graphs with attention **Off** opt out of automatic dense INT8.
+
+For adapter control place Simple **before** the H3 LoRA nodes, as in example 12. It selects the application mode for either Turbo branch. Existing upstream adapters keep the mode in which they were applied. Choose **Use LoRA node** to let each stack choose independently.
+
+**Forecast Cache · 0.20** uses the native Forecast Cache with start 0.15, end 0.90 and at most two consecutive skips. Example 13 combines it with SOL Metal · fast. Turn only Temporal cache off to compare SOL alone. Remove any separate Forecast node first. Spark and VSA require cache and token reduction off.
+
 Use **one** Simple or advanced acceleration node between model/LoRA loader and
-guider. All three Off returns the incoming model unchanged. Other nodes or
+guider. Set cache, attention and tokens to Off for standard H3 processing. Other nodes or
 environment approximations still apply. Choose the advanced node when you want
 custom settings or a manual temporary-memory ceiling. The Simple node uses
 **Auto** memory.
@@ -68,6 +74,7 @@ acceleration log output. ComfyUI's own progress/model-loading logs remain.
 | Dense Metal balanced | Same kernel, step fraction 0.10–0.95 |
 | Dense Metal full experimental | Same kernel in every step/layer; can change composition |
 | SOL Metal hybrid fast | SOL Fast in ordinary layers, dense INT8 in protected layers inside steps 20–90%; protected steps stay exact |
+| Spark Metal · 12.5% / 20% / 10% experimental | M5, standard H3 text-to-video with audio, 12,288+ tokens, steps 20–90%, layers 0,1,33,34,35 dense, cache and tokens Off |
 | VSA Metal · FastH3 Omni (128) | FastH3 trained gates, 128-token tiles, 10% video keep; cache and tokens Off |
 | Token Protected | Early/later restore at 12/8, step fraction 0.20–0.90 |
 | Token Balanced | Early/later restore at 30/20, step fraction 0.10–0.95 |
@@ -76,8 +83,9 @@ acceleration log output. ComfyUI's own progress/model-loading logs remain.
 
 SOL conservative/balanced/fast/top-k wide, hybrid fast and Dense Metal protected/balanced keep layers
 **0,1,33,34,35** dense, with two leading blocks dense; SOL top-k all-step draft and Dense Metal full
-experimental have neither protection. Every sparse recipe keeps
+experimental have neither protection. SOL and Dense Metal recipes keep
 attention dense below **8192 packed tokens**, including during token reduction.
+Spark and VSA recipes use **12,288**. Spark enforces this lower bound.
 Thus a short clip can show no sparse gain, and a combined recipe can use sparse
 attention only outside the reduced span. These thresholds can be changed in the
 advanced node. Sparse selection has overhead; enabling more mechanisms is not
@@ -241,7 +249,7 @@ bypasses. Token reduction alone and the existing MotionCache/Spectrum/SOL
 combinations retain their earlier unmasked output bytes in the matched screening
 checks.
 
-[Download the single-node template](../workflows/h3_acceleration_simple.json)
+[Download the single-node template](../workflows/advanced/h3_acceleration_simple.json)
 and connect its model sockets to your loader and guider.
 
 ## Presets and defaults
@@ -291,6 +299,47 @@ before applying a recipe.
 
 ## Attention acceleration
 
+### Spark Metal for standard H3 video
+
+[Open the example workflow](../workflows/h3_spark.json) or use the
+[API graph](../workflows/api/h3_spark.api.json). Start with **Spark Metal · 12.5% experimental**.
+
+1. Place **H3 Acceleration · Simple** after the standard H3 model loader.
+   Feed its MODEL output to the guider and scheduler.
+2. Set **Temporal cache** and **Token reduction** to **Off**. The Simple node
+   normally starts with MotionCache enabled. Leave both frame inputs empty.
+3. Choose **Spark Metal · 12.5% experimental** under **Attention acceleration**.
+   This is approximate INT8 attention. Use **20%** to retain more individual
+   video tiles or **10%** for a smaller budget. Only 12.5% has full clip timings.
+4. To return to the pack's dense path, set attention to **Off** with cache
+   and tokens still Off. No restart is needed to change recipes.
+
+For a 20-step run, the default window uses steps 5 through 18 (one-based).
+Five layers stay dense, giving **630 Spark calls out of 1,000** on the
+reference graph. Check the console for `backend=spark`, `routed=630` and
+`sparse=630`. The per-head video budget counts complete 64-row video tiles.
+The log's `individual_tile_pairs` includes the full protected tile pairs, so
+it can exceed 12.5%. All other video tiles contribute weighted summaries.
+
+On the advanced node, the Spark presets set the same schedule. Backend `spark`
+uses **Top-k video fraction**. Zero selects 20%, positive values round up to
+a whole number of video tiles, and tau has no effect. The Auto memory ceiling
+uses the SOL headroom policy. A low budget keeps that call dense and later
+calls can retry. A failed Metal self-test or compilation disables Spark for
+the remainder of the sample. In `dense_reference` mode routing is measured
+and the dense result is returned.
+
+Scope is single-example BF16 MPS inference on the standard 56-head H3 video
+model with head width 128 and a verified text, audio, video layout. Text,
+audio and incomplete edge queries use full attention over the original keys
+and values. Subsequent layers can still change audio. Masking, guides,
+references, short or unrecognized layouts and seamless tiling stay dense.
+FastH3 VSA gates, a second attention override, temporal cache and token
+reduction are incompatible. H3 Image is outside this path. No new model,
+custom node package or third-party kernel installation is needed.
+
+[Measurements, limitations and the M5 implementation](../benchmarks/m5-ultra-h3-spark-dec29.md)
+
 ### FastH3 Omni VSA on Metal
 
 **VSA Metal · FastH3 Omni (128)** uses the checkpoint's trained compression
@@ -310,7 +359,7 @@ the guider and scheduler. Set:
 Use eight Euler/simple steps, guidance 1, video/audio shifts 12/3 and a
 FastH3 checkpoint carrying `to_gate_compress` weights. Select **pytorch
 attention** in Model Attention Backend on Mac. No additional predictor is
-downloaded. [Example API workflow](../workflows/video_fasth3_omniref_metal_vsa.api.json).
+downloaded. [Example API workflow](../workflows/api/video_fasth3_omniref_metal_vsa.api.json).
 
 The recipe retains 10% of target-video tiles and, independently, 10% of each
 reference video's tiles. Image references, text and audio remain dense in the

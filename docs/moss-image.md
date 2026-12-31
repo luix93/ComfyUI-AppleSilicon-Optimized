@@ -4,7 +4,7 @@ MOSS-Image SFT and Base use the existing INT8 ConvRot paths plus new exact
 BF16 SiTU, split-half RoPE and modulation kernels, exact PyTorch query reuse,
 and sampling-local caches. No extra workflow node is required.
 
-## Tested configuration
+## Original test configuration
 
 - M5 Ultra, 80 GPU cores / 256 GB, macOS 27.
 - ComfyUI nightly `c06bf5f5`, PyTorch 2.14.1, Comfy Kitchen 0.2.38.
@@ -16,10 +16,10 @@ and sampling-local caches. No extra workflow node is required.
 - Prompt enhancement disabled for benchmarking; the original saved workflows
   are unchanged. Base retains its saved SLG Simple configuration.
 
-The new module requires the reviewed Torch build and matching MOSS/Kitchen
-source hashes, including the SiTU reference, plus Kitchen 0.2.38. Other
-devices/builds retain existing paths. Updating ComfyUI or
-Kitchen can disable the new module until the changed code has been validated.
+The current pack also supports ComfyUI `cf82f2ac`, PyTorch 2.15.0 and
+Comfy Kitchen 0.2.45. It checks the runtime, MOSS and Kitchen sources,
+including the SiTU reference. A core or Kitchen update can temporarily
+disable a fast path. Check the startup report for the affected operation.
 The new attention path additionally requires BF16, batch one, 24 heads,
 128 channels/head and 4096–6656 tokens. Other shapes retain current attention;
 the elementwise and cache paths have separate guards.
@@ -27,8 +27,9 @@ the elementwise and cache paths have separate guards.
 ## Controls
 
 Set environment variables before starting ComfyUI, then restart it.
-The startup log confirms activation with
-`[AppleSilicon-Optimized/MOSS] exact SiTU/RoPE/modulation, query reuse, joined CFG rows, INT8 tile schedule and bounded sampling caches enabled.`
+Look for `[AppleSilicon-Optimized/MOSS]` at startup. The default on the
+M5 Ultra lists `joined CFG rows`. With an eligible optional FFN configuration
+the line lists `optional FC1/SiTU fusion` instead.
 
 | Variable | Default | Effect |
 |---|---:|---|
@@ -95,6 +96,17 @@ sampling unchanged. The measured complete-render benefit is modest; the
 previous exact route remains the default. The option requires the default
 SiTU/FFN-dispatch switches and the reviewed BF16 INT8 ConvRot configuration.
 Custom layer behavior and unsupported inputs retain the existing path.
+
+On `cf82f2ac` the optional path accepts the edit-aware block only for
+text-only calls with no references, cache outputs, attention bias or tiling.
+The core handles those other cases. If the block source is unknown, the
+optional fusion stays off and the ordinary joined CFG route remains available.
+
+The December 29 check compared SFT at 1024² and 1248² and Base at 1024².
+All eight hashes per render matched with fusion on, with fusion off and
+with the default joined CFG path. Against the default, one warm run with
+fusion took 18.92 vs 19.03 s, 30.55 vs 30.09 s and 20.65 vs 20.18 s
+respectively. These measurements support keeping the default.
 
 [Paired full-render results and rejected larger fusion](../benchmarks/m5-ultra-moss-ffn-epilogue.md).
 

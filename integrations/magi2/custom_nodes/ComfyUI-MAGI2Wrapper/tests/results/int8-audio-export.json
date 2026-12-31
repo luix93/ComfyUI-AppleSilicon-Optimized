@@ -1,0 +1,181 @@
+{
+  "transformer": "INT8 ConvRot",
+  "source": "ComfyUI stereo waveform before video export",
+  "decoded": "Stereo AAC from the published ComfyUI MP4 decoded with FFmpeg",
+  "sample_rate_hz": 44100,
+  "alignment_search_frames": 4096,
+  "correlation": "Normalized dot product over all aligned samples in both channels",
+  "snr_db": "10 * log10(sum(source^2) / sum((source - decoded)^2))",
+  "clips": [
+    {
+      "id": "redline",
+      "alignment_frames": 0,
+      "frames_compared": 229320,
+      "correlation": 0.9991471,
+      "snr_db": 27.68,
+      "source": {
+        "peak": 0.58571,
+        "rms_dbfs": -24.431,
+        "samples_over_full_scale": 0
+      },
+      "decoded": {
+        "peak": 0.5772,
+        "rms_dbfs": -24.453,
+        "samples_over_full_scale": 0
+      }
+    },
+    {
+      "id": "intercept",
+      "alignment_frames": 0,
+      "frames_compared": 229320,
+      "correlation": 0.9995603,
+      "snr_db": 30.54,
+      "source": {
+        "peak": 0.48404,
+        "rms_dbfs": -23.489,
+        "samples_over_full_scale": 0
+      },
+      "decoded": {
+        "peak": 0.47449,
+        "rms_dbfs": -23.509,
+        "samples_over_full_scale": 0
+      }
+    },
+    {
+      "id": "sunsetride",
+      "alignment_frames": 0,
+      "frames_compared": 229320,
+      "correlation": 0.9990916,
+      "snr_db": 27.39,
+      "source": {
+        "peak": 0.2789,
+        "rms_dbfs": -35.252,
+        "samples_over_full_scale": 0
+      },
+      "decoded": {
+        "peak": 0.2782,
+        "rms_dbfs": -35.285,
+        "samples_over_full_scale": 0
+      }
+    },
+    {
+      "id": "undertow",
+      "alignment_frames": 0,
+      "frames_compared": 441000,
+      "correlation": 0.9994388,
+      "snr_db": 29.5,
+      "source": {
+        "peak": 0.70959,
+        "rms_dbfs": -21.868,
+        "samples_over_full_scale": 0
+      },
+      "decoded": {
+        "peak": 0.70933,
+        "rms_dbfs": -21.882,
+        "samples_over_full_scale": 0
+      }
+    },
+    {
+      "id": "afterglow",
+      "alignment_frames": 0,
+      "frames_compared": 441000,
+      "correlation": 0.9992725,
+      "snr_db": 28.36,
+      "source": {
+        "peak": 0.26257,
+        "rms_dbfs": -35.025,
+        "samples_over_full_scale": 0
+      },
+      "decoded": {
+        "peak": 0.2596,
+        "rms_dbfs": -35.048,
+        "samples_over_full_scale": 0
+      }
+    },
+    {
+      "id": "escape720",
+      "alignment_frames": 0,
+      "frames_compared": 441000,
+      "correlation": 0.9987127,
+      "snr_db": 25.89,
+      "source": {
+        "peak": 0.68021,
+        "rms_dbfs": -23.043,
+        "samples_over_full_scale": 0
+      },
+      "decoded": {
+        "peak": 0.63148,
+        "rms_dbfs": -23.069,
+        "samples_over_full_scale": 0
+      }
+    },
+    {
+      "id": "goldenhour",
+      "alignment_frames": 0,
+      "frames_compared": 441000,
+      "correlation": 0.9988923,
+      "snr_db": 26.54,
+      "source": {
+        "peak": 0.50035,
+        "rms_dbfs": -34.834,
+        "samples_over_full_scale": 0
+      },
+      "decoded": {
+        "peak": 0.49952,
+        "rms_dbfs": -34.86,
+        "samples_over_full_scale": 0
+      }
+    },
+    {
+      "id": "express25",
+      "alignment_frames": 0,
+      "frames_compared": 441000,
+      "correlation": 0.9994125,
+      "snr_db": 29.3,
+      "source": {
+        "peak": 0.69284,
+        "rms_dbfs": -23.496,
+        "samples_over_full_scale": 0
+      },
+      "decoded": {
+        "peak": 0.68786,
+        "rms_dbfs": -23.511,
+        "samples_over_full_scale": 0
+      }
+    },
+    {
+      "id": "freight",
+      "alignment_frames": 0,
+      "frames_compared": 229320,
+      "correlation": 0.9994393,
+      "snr_db": 29.5,
+      "source": {
+        "peak": 0.73894,
+        "rms_dbfs": -20.082,
+        "samples_over_full_scale": 0
+      },
+      "decoded": {
+        "peak": 0.72538,
+        "rms_dbfs": -20.1,
+        "samples_over_full_scale": 0
+      }
+    },
+    {
+      "id": "catamaran",
+      "alignment_frames": 0,
+      "frames_compared": 441000,
+      "correlation": 0.9993942,
+      "snr_db": 29.15,
+      "source": {
+        "peak": 0.9118,
+        "rms_dbfs": -25.781,
+        "samples_over_full_scale": 0
+      },
+      "decoded": {
+        "peak": 0.90121,
+        "rms_dbfs": -25.806,
+        "samples_over_full_scale": 0
+      }
+    }
+  ]
+}

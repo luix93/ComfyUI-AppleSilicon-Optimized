@@ -1,0 +1,15 @@
+{
+  "native": {
+    "__init__.py": "3ab3ac0b63a1c50327cae045374942da2429d9131ff3f50be816ef25d3901b67",
+    "attention.metal": "6bdd607b9d9aa07d191a086d2982196e3dbec10d9a9681bf0b2aeedcf0357868",
+    "backend.json": "75a981caeeb12f466701b258500070a65bad45c6bf1ab48b4a7d3ff6023e5ca3",
+    "experts.metal": "89aba911eac349c8342faae68f672eca1b364c28be22d25ea2a93c44d2f76071",
+    "fusion.metal": "3b5c59a483f369d7fe4e4ee5a4c2cc210e9d968ec26f344007be49ad0be9e710",
+    "kernels.py": "42973979216e7011411fdd7b160592ad0ebea9da8ad90a12cce0e6cafc3a97a4",
+    "projections.metal": "73e08404e07059b7debf1f004b5618273d7febe2fb0e56dbdfcf0cb7cd12eccc",
+    "projections.py": "9e0d495b1080bd9d555f87963267c84a9ee9e9055d776a2b37c37b1121c96a0a",
+    "reduction.metal": "670207d0d2cd6c105259ec93ce00b2cca7494b06320e2b71b03b30d899e60e2c",
+    "rotation.metal": "55ca9cdc47a0e5db02ef0d23a6630c278f65d26df5040ede6cb123b7c139aa8c"
+  },
+  "overlay": "18df3555316a18d4331e49143fd74fa30e010c753b1eda5ba3d4ebb1af33718c"
+}

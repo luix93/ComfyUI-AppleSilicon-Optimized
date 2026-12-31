@@ -262,12 +262,16 @@ kernel void sol_attention(device bfloat* O_buf [[buffer(3)]],
   device const float* KCS [[buffer(18)]], device const float* VCS [[buffer(19)]],
   device const uint* route_bits [[buffer(20)]],
   constant Params& p [[buffer(21)]],
+  // H3_SPARK_ARGUMENTS
   uint3 group [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]]) {
   const uint query_groups = (SOL_T + SOL_QB - 1) / SOL_QB;
   const uint2 tile = morton_decode_rectangular_2d(group.x,
       query_groups <= 1 ? 0 : 32 - clz(query_groups - 1),
       SOL_H <= 1 ? 0 : 32 - clz(SOL_H - 1));
   if (tile.x >= query_groups || tile.y >= SOL_H || group.z >= SOL_N) return;
+#ifdef H3_SPARK
+  if (tile.x * SOL_QB >= p.end) return;
+#endif
   const uint n = group.z, h = tile.y, nh = n * SOL_H + h;
   const uint J = (SOL_T + 64 - 1) / 64;
   const uint row = tile.x * SOL_QB + sg * 16;
@@ -357,7 +361,11 @@ kernel void sol_attention(device bfloat* O_buf [[buffer(3)]],
       // Multiplicity belongs in numerator and denominator, but not in the
       // running maximum used to quantize exact-token probabilities to INT8.
       const uint column = c + S.get_multidimensional_index(i)[0];
+#ifdef H3_SPARK
+      if (column < J) S[i] *= multiplicity[nh * JP + column];
+#else
       if (column < J) S[i] *= float(min(uint(64), SOL_T - column * 64));
+#endif
 
     }
 
@@ -415,6 +423,9 @@ kernel void sol_attention(device bfloat* O_buf [[buffer(3)]],
         const uint block = word * 32 + ctz(selected);
         selected &= selected - 1;
         const uint c = block * 64;
+#ifdef H3_SPARK
+        // H3_SPARK_SELECTED
+#else
 
     #pragma clang loop unroll(full)
     for (ushort i = 0; i < S8.get_capacity(); ++i) if (S8.is_valid_element(i)) S8[i] = 0;
@@ -485,6 +496,7 @@ kernel void sol_attention(device bfloat* O_buf [[buffer(3)]],
         O3[i] = fma(float(O8[i]), scale, O3[i] * *correction.map_iterator(O3.get_iterator(i)));
       }
 }
+#endif
     // Keep SIMD groups near the same K/V block on long traversals.
     if (SOL_T >= 32768 && SOL_QB == 64 && 64 == 64 &&
         (++visited_blocks % 2) == 0 && c + 64 < SOL_T)
@@ -499,7 +511,13 @@ kernel void sol_attention(device bfloat* O_buf [[buffer(3)]],
     const auto idx = O0.get_multidimensional_index(i);
     if (row + idx[1] < SOL_T) {
       const float reciprocal = 1 / *L.map_iterator(O0.get_iterator(i));
+#ifdef H3_SPARK
+      const uint U = p.end - p.begin;
+      const uint orig = p.begin + min(order[h * U + row + idx[1] - p.begin], U - 1);
+      const ulong index = (ulong(h) * SOL_T + orig) * 128 + idx[0];
+#else
       const ulong index = (ulong(h) * SOL_T + row + idx[1]) * 128 + idx[0];
+#endif
 
       O_buf[index + 0] = bfloat(O0[i] * reciprocal
         + V_mean[nh * 128 + idx[0] + 0]);

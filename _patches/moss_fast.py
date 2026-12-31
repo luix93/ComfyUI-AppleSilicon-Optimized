@@ -28,8 +28,12 @@ from pathlib import Path
 
 import torch
 from . import route_status, torch_mpp_qcache
+from ._common import inference_only
 
 _TAG = '[AppleSilicon-Optimized/MOSS]'
+# With the native MOSS strides tile32 still wins at 4,375 tokens and ties
+# at 5,143. The first repeatable INT8 win in the M5 Ultra sweep was 5,655.
+_TILE32_INT8_MIN = 5632
 _installed = False
 _library = _tables = None
 _attention_library = None
@@ -41,6 +45,7 @@ _cast_lock = RLock()
 _cast_users = 0
 _active_cast = None
 _direct_ffn_supported = False
+_epilogue_installed = False
 _rope_options = False
 _OPS_HASHES = {
     '2a5e52fe5176be3ac48becebf1678509867f769c1467fa7c7115d1897c16a429',
@@ -58,8 +63,16 @@ _OPS_HASHES = {
     # ComfyUI v0.49.1: linear_input_act sends a quantized weight whose dtype differs from the input
     # straight to eager activation + Linear.forward (what this route does already); casts unchanged.
     'dadb088382236a9755258439e51daf709887e3cc1ea6956f1680b29894c246aa',
+    # v0.50.0 adds CenteredRMSNorm, a single-frame conv path and Windows SDPA
+    # priorities. The linear activation and cast helpers are unchanged.
+    'dc9cef01fd81ad99fe430b4f198b06dfe28b50ac8eb2b56f840025a08dc0de90',
 }
-_BLOCK_HASH = 'c6f63b080fee07147e43608d17b499f3adf7ada81c600b9d65f6b61f23e56998'
+_BLOCK_HASHES = {
+    'c6f63b080fee07147e43608d17b499f3adf7ada81c600b9d65f6b61f23e56998',
+    # The reviewed edit-aware block reduces to the old modulated RMS and
+    # gated residual operations when all reference and bias inputs are absent.
+    'fd1d5adfb0ce01e523d11b7272163df6e4cb72dac7709cfccc8789126015e310',
+}
 _MODEL_HASH = 'c70010e9e51ef21ddd5396ed971c68d6c0c225525cf3ae7cebb79d1071c7f22f'
 _MODEL_HASHES = {
     _MODEL_HASH,
@@ -255,7 +268,7 @@ def _eligible(guider, model_type):
     tr = options.get('transformer_options', {})
     if (type(model) is not model_type or patcher is None
             or getattr(patcher.load_device, 'type', None) != 'mps'
-            or torch.is_grad_enabled() or _scope.get() is not None
+            or not inference_only() or _scope.get() is not None
             or os.environ.get('ASFP8_MOSS_FAST', '1') != '1'
             or any(getattr(patcher, k, None) for k in ('hook_patches', 'current_hooks', 'forced_hooks', 'injections'))
             or any(options.get(k) for k in ('model_function_wrapper', 'wrappers', 'multigpu_thread_pool'))
@@ -340,6 +353,14 @@ def _optimized_attention(original, q, k, v, heads, **kwargs):
                     logging.info('%s experimental Kitchen-style INT8 attention enabled; non-bit-exact, CUDA parity unverified.', _TAG)
                 state['kitchen_int8_calls'] = state.get('kitchen_int8_calls', 0) + 1
                 return out.transpose(1, 2).reshape(shape)
+    if mode in ('exact', 'tile32') and attn_router_mps.automatic_int8(options):
+        from . import int8_attention_mps
+        if mode != 'tile32' or shape[1] >= int8_attention_mps.min_tokens(_TILE32_INT8_MIN):
+            out = int8_attention_mps.try_auto(*tensors, heads, **kwargs)
+            if out is not None:
+                for container in (q, k, v):
+                    container.take()
+                return out
     # Default: exact 32-row query tiles, byte-identical to the 64-row kernel below.
     if mode == 'tile32':
         out = _specialized_attention(moss_attention_mps, mode, q, k, v, tensors, heads, shape)
@@ -518,18 +539,33 @@ def _linear_input_act(original, linear, x, input_act, *args, **kwargs):
     return linear(ops._eager_input_act(x, input_act))
 
 
-def _block(original, module, layer, x, mod, pe, transformer_options={}):
+def _block(original, module, layer, x, mod, pe, transformer_options={}, *args, **kwargs):
+    # The core passes ref and ref_kv positionally even on text-only jobs.
+    # Preserve the full call for reference edits, K/V writes and attention bias.
     if (os.environ.get('ASFP8_MOSS_FFN_EPILOGUE', '0') != '1'
-            or not torch_mpp_qcache._hardware()):
-        return original(layer, x, mod, pe, transformer_options)
+            or not inference_only() or not torch_mpp_qcache._hardware()
+            or len(args) > 4 or any(arg is not None for arg in args)
+            or any(k not in ('ref', 'ref_kv', 'kv_out', 'mask') or v is not None
+                   for k, v in kwargs.items())
+            or not isinstance(transformer_options, dict) or transformer_options.get('torus')):
+        return original(layer, x, mod, pe, transformer_options, *args, **kwargs)
     from . import moss_ffn_mps
     return moss_ffn_mps.block(original, module, sys.modules[__name__], layer,
                               x, mod, pe, transformer_options)
 
 
+def _use_epilogue():
+    # Also used by the startup report before there is an active sample.
+    return (_epilogue_installed and os.environ.get('ASFP8_MOSS_FFN_EPILOGUE', '0') == '1'
+            and os.environ.get('ASFP8_MOSS_FFN_DISPATCH', '1') == '1'
+            and os.environ.get('ASFP8_MOSS_SITU', '1') == '1'
+            and os.environ.get('ASFP8_MOSS_SITU_QUANT', '0') != '1')
+
+
 def _joining():
-    # The opt-in FFN epilogue replaces Block.forward, which joined rows bypass.
-    return _enabled('CFG_JOIN') and os.environ.get('ASFP8_MOSS_FFN_EPILOGUE', '0') != '1'
+    # Joined rows bypass Block.forward. An unavailable opt-in epilogue
+    # should never disable the default joined path.
+    return _enabled('CFG_JOIN') and not _use_epilogue()
 
 
 def _can_join(original, a, b):
@@ -707,7 +743,7 @@ def _sample(original, model_type, guider, *args, **kwargs):
 
 
 def install():
-    global _installed, _direct_ffn_supported, _rope_options
+    global _installed, _direct_ffn_supported, _rope_options, _epilogue_installed
     if (_installed or os.environ.get('ASFP8_MOSS_FAST', '1') != '1'
             or os.environ.get('ASFP8_DIT_EXT') != '1'
             or not torch.backends.mps.is_available()
@@ -721,7 +757,8 @@ def install():
         # 0.2.43 adds vsa2/spark attention, LoRA adapter ops and the tilelang backend; eager
         # RoPE/AdaLN are again byte-identical.
         # 0.2.44 adds Turing CUDA kernels and HIP priorities; eager RoPE/AdaLN byte-identical.
-        if version('comfy-kitchen') not in ('0.2.38', '0.2.39', '0.2.40', '0.2.41', '0.2.42', '0.2.43', '0.2.44'):
+        # 0.2.45 changes GQA decode and CUDA/HIP backends. Both eager hashes still match.
+        if version('comfy-kitchen') not in ('0.2.38', '0.2.39', '0.2.40', '0.2.41', '0.2.42', '0.2.43', '0.2.44', '0.2.45'):
             route_status.stand_down('MOSS fast route', f"Comfy Kitchen {version('comfy-kitchen')} is not a checked version")
             return
         import comfy.ldm.moss_image.model as m
@@ -770,13 +807,35 @@ def install():
     m.MOSSImage._forward = functools.wraps(original_forward)(
         lambda self, *a, **k: _joined_forward(original_forward, m, self, *a, **k))
     original_block = m.Block.forward
-    if _function_matches(original_block, _BLOCK_HASH):
-        m.Block.forward = functools.wraps(original_block)(
-            lambda *a, **k: _block(original_block, m, *a, **k))
+    if os.environ.get('ASFP8_MOSS_FFN_EPILOGUE', '0') == '1':
+        if (hasattr(original_block, '__wrapped__')
+                or not any(_function_matches(original_block, sha) for sha in _BLOCK_HASHES)):
+            route_status.stand_down('MOSS optional FFN epilogue', 'Block.forward differs from the checked sources')
+        elif _direct_ffn_supported and torch_mpp_qcache._hardware():
+            m.Block.forward = functools.wraps(original_block)(
+                lambda *a, **k: _block(original_block, m, *a, **k))
+            _epilogue_installed = True
     _installed = True
-    parts = ['exact SiTU/RoPE/modulation', 'joined CFG rows', 'bounded sampling caches']
-    if torch_mpp_qcache._hardware():
-        parts.insert(1, 'query-reuse attention')
-    if torch_mpp_qcache._ultra():
-        parts.insert(-1, 'INT8 tile schedule')
-    logging.info('%s %s enabled.', _TAG, ', '.join(parts))
+    logging.info('%s %s enabled.', _TAG, ', '.join(_configured_routes()))
+
+
+def _configured_routes():
+    def requested(name):
+        return os.environ.get('ASFP8_MOSS_' + name, '1') == '1'
+
+    parts = []
+    ops = [name for name in ('SiTU', 'RoPE', 'modulation') if requested(name.upper())]
+    if ops:
+        parts.append('exact ' + '/'.join(ops))
+    if (requested('ATTENTION') and torch_mpp_qcache._hardware()
+            and os.environ.get('ASFP8_ATTN_BACKEND', 'pytorch') == 'pytorch'):
+        parts.append('query-reuse attention')
+    if _use_epilogue():
+        parts.append('optional FC1/SiTU fusion')
+    elif requested('CFG_JOIN'):
+        parts.append('joined CFG rows')
+    if requested('GEMM_SCHEDULE') and torch_mpp_qcache._ultra():
+        parts.append('INT8 tile schedule')
+    if requested('REUSE') or requested('WEIGHT_CACHE'):
+        parts.append('bounded sampling caches')
+    return parts or ['MOSS hooks']

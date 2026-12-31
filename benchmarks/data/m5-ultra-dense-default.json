@@ -1,0 +1,1349 @@
+{
+  "date": "2026-12-30",
+  "device": "Apple M5 Ultra · 80 GPU cores · 256 GiB",
+  "comfy": "0.50.0 + 18 (cf82f2ac)",
+  "torch": "2.15.0",
+  "setting": "AppleSilicon.Attention.DenseINT8",
+  "scope": "Synchronized KSAMPLER.sample on the same loaded Apple Silicon pack with the preference off and on. One pair per row. Fixed graph and seed. Excludes model loading, prompt encoding, decode, and file output. A first step can include kernel setup. Some setup can be cached on the second run.",
+  "median": "Median callback interval after dropping the first callback of each sampler. Probes with two steps leave a single interval.",
+  "records": [
+    {
+      "id": "krea",
+      "name": "Krea 2 Turbo",
+      "width": 2048,
+      "height": 2048,
+      "frames": 1,
+      "size": "2048 × 2048",
+      "steps": 8,
+      "test": "decoded",
+      "first": "off",
+      "seeds": [
+        535122089142682
+      ],
+      "weights": [
+        "Krea2/krea2_turbo_int8_convrot.safetensors"
+      ],
+      "off": {
+        "seconds": 31.90468,
+        "intervals_s": [
+          [
+            4.07306,
+            3.9695,
+            3.96273,
+            4.02073,
+            3.97914,
+            3.96375,
+            3.96738,
+            3.96653
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 3.96738
+      },
+      "on": {
+        "seconds": 28.09327,
+        "intervals_s": [
+          [
+            3.53456,
+            3.50554,
+            3.50635,
+            3.49735,
+            3.50423,
+            3.51729,
+            3.51025,
+            3.5172
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 3.50635
+      },
+      "saved_s": 3.81141,
+      "saved_pct": 11.9462,
+      "speedup": 1.13567,
+      "dispatch_scope": "separate first step",
+      "calls": 28,
+      "shapes": {
+        "[1, 48, 16409, 128] kv=12 n=16409": 28
+      },
+      "models_marked": 1,
+      "note": "The bottle stays centered. Look at the invented label text, the reflections in the glass and the flowers on the right. The prompt did not specify the label wording.",
+      "focus": [
+        0.5,
+        0.585
+      ],
+      "mean_abs_rgb_8bit": 8.24002,
+      "png_sha256": [
+        "7e80f3fb89d189822718e6f5fc7a96c6a5bd59930d0a90008b976b61aed155b8",
+        "2a2c139a79f68c1f2271c21d82126df0b00ffb9b73856faa14935bb3cdb0157a"
+      ]
+    },
+    {
+      "id": "moss",
+      "name": "MOSS Image SFT",
+      "width": 2048,
+      "height": 2048,
+      "frames": 1,
+      "size": "2048 × 2048",
+      "steps": 25,
+      "test": "decoded",
+      "first": "off",
+      "seeds": [
+        333599710072681
+      ],
+      "weights": [
+        "moss_image_sft_int8_convrot.safetensors"
+      ],
+      "off": {
+        "seconds": 132.17038,
+        "intervals_s": [
+          [
+            5.35784,
+            5.18853,
+            5.21852,
+            5.19527,
+            5.20633,
+            5.19261,
+            5.1904,
+            5.18926,
+            5.21315,
+            5.19187,
+            5.25367,
+            5.21802,
+            5.2486,
+            5.22407,
+            5.21141,
+            5.21269,
+            5.2199,
+            5.37951,
+            5.27344,
+            5.36193,
+            5.40191,
+            5.41523,
+            5.4545,
+            5.49888,
+            5.65184
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 5.21921
+      },
+      "on": {
+        "seconds": 105.72677,
+        "intervals_s": [
+          [
+            4.22138,
+            4.16539,
+            4.1959,
+            4.23546,
+            4.23431,
+            4.2195,
+            4.2135,
+            4.21127,
+            4.23094,
+            4.22733,
+            4.23998,
+            4.21133,
+            4.22229,
+            4.22439,
+            4.23886,
+            4.25803,
+            4.23468,
+            4.24301,
+            4.23563,
+            4.23642,
+            4.24564,
+            4.236,
+            4.25007,
+            4.25739,
+            4.23724
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 4.23507
+      },
+      "saved_s": 26.44361,
+      "saved_pct": 20.0072,
+      "speedup": 1.25011,
+      "dispatch_scope": "separate first step",
+      "calls": 84,
+      "shapes": {
+        "[1, 24, 16407, 128] kv=24 n=16407": 42,
+        "[1, 24, 16467, 128] kv=24 n=16467": 42
+      },
+      "models_marked": 1,
+      "note": "Both signs read MOSS. Compare the pedestrians at the right edge, the wet pavement and the coat sleeves.",
+      "focus": [
+        0.807,
+        0.589
+      ],
+      "mean_abs_rgb_8bit": 5.18668,
+      "png_sha256": [
+        "d3e0f9278fed9a154486d46a679f2b5d1195c4bb474b489085c1c2de112b8931",
+        "8be4f059243f3b262d3d84eee6f3bb37479102d2c42b53d23b95f8efff98bc2a"
+      ]
+    },
+    {
+      "id": "ideo",
+      "name": "Ideogram 4 Turbo",
+      "width": 2048,
+      "height": 2048,
+      "frames": 1,
+      "size": "2048 × 2048",
+      "steps": 12,
+      "test": "decoded",
+      "first": "off",
+      "seeds": [
+        71584314815009
+      ],
+      "weights": [
+        "Ideogram4/ideogram4_int8_convrot.safetensors",
+        "Ideogram4/ideogram4_unconditional_int8_convrot.safetensors"
+      ],
+      "off": {
+        "seconds": 103.89876,
+        "intervals_s": [
+          [
+            8.72597,
+            8.59775,
+            8.60487,
+            8.60238,
+            8.6082,
+            8.67313,
+            8.6376,
+            8.62247,
+            8.61569,
+            8.64067,
+            8.75916,
+            8.80962
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 8.62247
+      },
+      "on": {
+        "seconds": 92.12985,
+        "intervals_s": [
+          [
+            7.80677,
+            7.47757,
+            7.49409,
+            7.55491,
+            7.64453,
+            7.67719,
+            7.70546,
+            7.68241,
+            7.72148,
+            7.75164,
+            7.79307,
+            7.82015
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 7.68241
+      },
+      "saved_s": 11.76891,
+      "saved_pct": 11.3273,
+      "speedup": 1.12774,
+      "dispatch_scope": "measured run",
+      "calls": 816,
+      "shapes": {
+        "[1, 18, 16702, 256] kv=18 n=16702": 816
+      },
+      "models_marked": 2,
+      "note": "Both posters retain BOTANIC STUDY and FIELD NOTES · 04. The daisy petals, stems and pear shading change.",
+      "focus": [
+        0.52,
+        0.4
+      ],
+      "mean_abs_rgb_8bit": 7.01018,
+      "png_sha256": [
+        "102b8f8f7d5d7470ee772cb19521b481c17ccb1c1bf6d58fa3c5ec584cc39cb1",
+        "8d289868374583d1df79df50f761193ecbc13688186faf1152b4c345cdb2efdb"
+      ]
+    },
+    {
+      "id": "ltxhd",
+      "name": "LTX-2.5 22B distilled",
+      "width": 1920,
+      "height": 1088,
+      "frames": 121,
+      "size": "1920 × 1088 × 121",
+      "steps": 3,
+      "test": "sampler",
+      "first": "on",
+      "seeds": [
+        558811532553686
+      ],
+      "weights": [
+        "LTX-2/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors"
+      ],
+      "off": {
+        "seconds": 46.52054,
+        "intervals_s": [
+          [
+            15.49459,
+            15.44318,
+            15.58169
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 15.512435
+      },
+      "on": {
+        "seconds": 39.37808,
+        "intervals_s": [
+          [
+            13.28956,
+            13.03299,
+            13.05351
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 13.04325
+      },
+      "saved_s": 7.14246,
+      "saved_pct": 15.3533,
+      "speedup": 1.18138,
+      "dispatch_scope": "measured run",
+      "calls": 144,
+      "shapes": {
+        "[1, 32, 32640, 128] kv=32 n=32640": 144
+      },
+      "models_marked": 1,
+      "note": "First three sampler intervals at this latent size. Only video self-attention qualified. The audio and video streams were sampled together."
+    },
+    {
+      "id": "ltx",
+      "name": "LTX-2.5 22B distilled",
+      "width": 1280,
+      "height": 704,
+      "frames": 97,
+      "size": "1280 × 704 × 97",
+      "steps": 2,
+      "test": "sampler",
+      "first": "off",
+      "seeds": [
+        558811532553686
+      ],
+      "weights": [
+        "LTX-2/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors"
+      ],
+      "off": {
+        "seconds": 7.38223,
+        "intervals_s": [
+          [
+            3.75481,
+            3.62649
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 3.62649
+      },
+      "on": {
+        "seconds": 6.97964,
+        "intervals_s": [
+          [
+            3.50776,
+            3.47018
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 3.47018
+      },
+      "saved_s": 0.40259,
+      "saved_pct": 5.4535,
+      "speedup": 1.05768,
+      "dispatch_scope": "measured run",
+      "calls": 96,
+      "shapes": {
+        "[1, 32, 11440, 128] kv=32 n=11440": 96
+      },
+      "models_marked": 1,
+      "note": "First two sampler intervals. Only video self-attention qualified. The audio and video streams were sampled together."
+    },
+    {
+      "id": "wan",
+      "name": "Wan 2.2 I2V 14B",
+      "width": 512,
+      "height": 512,
+      "frames": 81,
+      "size": "512 × 512 × 81",
+      "steps": 4,
+      "test": "sampler",
+      "first": "on",
+      "seeds": [
+        0,
+        264244520398999
+      ],
+      "weights": [
+        "wan2.2/wan2.2_i2v_low_noise_14B_int8_convrot.safetensors",
+        "wan2.2/wan2.2_i2v_high_noise_14B_int8_convrot.safetensors"
+      ],
+      "off": {
+        "seconds": 27.42187,
+        "intervals_s": [
+          [
+            6.90795,
+            6.81084
+          ],
+          [
+            6.88842,
+            6.81297
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 6.811905
+      },
+      "on": {
+        "seconds": 23.47429,
+        "intervals_s": [
+          [
+            5.9494,
+            5.83684
+          ],
+          [
+            5.885,
+            5.80198
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 5.81941
+      },
+      "saved_s": 3.94758,
+      "saved_pct": 14.3957,
+      "speedup": 1.16817,
+      "dispatch_scope": "measured run",
+      "calls": 160,
+      "shapes": {
+        "[1, 40, 21504, 128] kv=40 n=21504": 160
+      },
+      "models_marked": 4,
+      "note": "LightX2V adapters, two high-noise and two low-noise steps. Both sampler times are included. The UMT5 text encoder used INT8 ConvRot."
+    },
+    {
+      "id": "h3",
+      "name": "MiniMax H3",
+      "width": 864,
+      "height": 480,
+      "frames": 124,
+      "size": "864 × 480 × 124",
+      "steps": 2,
+      "test": "sampler",
+      "first": "on",
+      "seeds": [
+        812764035
+      ],
+      "weights": [
+        "Minimax-H3/minimax_h3_fl2va_pruned_int8_convrot.safetensors"
+      ],
+      "off": {
+        "seconds": 13.36281,
+        "intervals_s": [
+          [
+            6.7697,
+            6.57906
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 6.57906
+      },
+      "on": {
+        "seconds": 11.90855,
+        "intervals_s": [
+          [
+            6.0136,
+            5.88109
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 5.88109
+      },
+      "saved_s": 1.45426,
+      "saved_pct": 10.8829,
+      "speedup": 1.12212,
+      "dispatch_scope": "measured run",
+      "calls": 100,
+      "shapes": {
+        "[1, 56, 15458, 128] kv=56 n=15458": 100
+      },
+      "models_marked": 1,
+      "note": "Two-step H3 sampler without a separate acceleration recipe. Standard text-to-video with audio. Automatic mode can quantize prefix queries too."
+    },
+    {
+      "id": "flux",
+      "name": "FLUX.2 Klein 9B",
+      "width": 2048,
+      "height": 2048,
+      "frames": 1,
+      "size": "2048 × 2048",
+      "steps": 4,
+      "test": "sampler",
+      "first": "off",
+      "seeds": [
+        174953945942269
+      ],
+      "weights": [
+        "flux/Flux2-Klein-9B-True-V3-INT8-ConvRot.safetensors"
+      ],
+      "off": {
+        "seconds": 12.1347,
+        "intervals_s": [
+          [
+            3.08362,
+            3.00905,
+            3.00091,
+            3.03931
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 3.00905
+      },
+      "on": {
+        "seconds": 10.58275,
+        "intervals_s": [
+          [
+            2.70165,
+            2.61371,
+            2.62262,
+            2.6442
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 2.62262
+      },
+      "saved_s": 1.55195,
+      "saved_pct": 12.7894,
+      "speedup": 1.14665,
+      "dispatch_scope": "measured run",
+      "calls": 128,
+      "shapes": {
+        "[1, 32, 16896, 128] kv=32 n=16896": 128
+      },
+      "models_marked": 1,
+      "note": "Four-step image sampler."
+    },
+    {
+      "id": "flux3",
+      "name": "FLUX.3 Klein distilled",
+      "width": 2048,
+      "height": 2048,
+      "frames": 1,
+      "size": "2048 × 2048",
+      "steps": 3,
+      "test": "sampler",
+      "first": "on",
+      "seeds": [
+        563228241303057
+      ],
+      "weights": [
+        "flux/flux3_image_klein_sd_int8_convrot.safetensors"
+      ],
+      "off": {
+        "seconds": 6.70174,
+        "intervals_s": [
+          [
+            2.31987,
+            2.19504,
+            2.18628
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 2.19066
+      },
+      "on": {
+        "seconds": 5.6095,
+        "intervals_s": [
+          [
+            2.01833,
+            1.76715,
+            1.82336
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 1.795255
+      },
+      "saved_s": 1.09224,
+      "saved_pct": 16.2979,
+      "speedup": 1.19471,
+      "dispatch_scope": "measured run",
+      "calls": 99,
+      "shapes": {
+        "[1, 24, 16384, 128] kv=24 n=16384": 15,
+        "[1, 24, 16544, 128] kv=24 n=16544": 84
+      },
+      "models_marked": 1,
+      "note": "Three-step image sampler."
+    },
+    {
+      "id": "qwen",
+      "name": "Qwen Image 2.1",
+      "width": 1536,
+      "height": 1536,
+      "frames": 1,
+      "size": "1536 × 1536",
+      "steps": 3,
+      "test": "sampler",
+      "first": "off",
+      "seeds": [
+        593103825222985
+      ],
+      "weights": [
+        "qwen/qwen_image_2.1_int8_convrot.safetensors"
+      ],
+      "off": {
+        "seconds": 3.88287,
+        "intervals_s": [
+          [
+            1.44083,
+            1.2126,
+            1.2289
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 1.22075
+      },
+      "on": {
+        "seconds": 3.46834,
+        "intervals_s": [
+          [
+            1.19793,
+            1.13101,
+            1.13876
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 1.134885
+      },
+      "saved_s": 0.41453,
+      "saved_pct": 10.6759,
+      "speedup": 1.11952,
+      "dispatch_scope": "measured run",
+      "calls": 96,
+      "shapes": {
+        "[1, 32, 9216, 128] kv=32 n=9551": 96
+      },
+      "models_marked": 1,
+      "note": "Three-step image sampler. Query and key lengths differ."
+    },
+    {
+      "id": "fibo",
+      "name": "Fibo 2 Dev",
+      "width": 1536,
+      "height": 1536,
+      "frames": 1,
+      "size": "1536 × 1536",
+      "steps": 3,
+      "test": "sampler",
+      "first": "off",
+      "seeds": [
+        812764035
+      ],
+      "weights": [
+        "fibo2_dev_int8_convrot.safetensors"
+      ],
+      "off": {
+        "seconds": 8.52221,
+        "intervals_s": [
+          [
+            2.91757,
+            2.79847,
+            2.80558
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 2.802025
+      },
+      "on": {
+        "seconds": 7.74356,
+        "intervals_s": [
+          [
+            2.59224,
+            2.57559,
+            2.57521
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 2.5754
+      },
+      "saved_s": 0.77865,
+      "saved_pct": 9.1367,
+      "speedup": 1.10055,
+      "dispatch_scope": "measured run",
+      "calls": 138,
+      "shapes": {
+        "[2, 28, 9216, 128] kv=28 n=9216": 6,
+        "[2, 28, 9472, 128] kv=28 n=9472": 132
+      },
+      "models_marked": 1,
+      "note": "Three-step image sampler with two branches in one batch."
+    },
+    {
+      "id": "zimg",
+      "name": "Z-Image Turbo",
+      "width": 2048,
+      "height": 2048,
+      "frames": 1,
+      "size": "2048 × 2048",
+      "steps": 3,
+      "test": "sampler",
+      "first": "on",
+      "seeds": [
+        630651083309421
+      ],
+      "weights": [
+        "Z-Image-Turbo/z_image_turbo_int8_convrot.safetensors"
+      ],
+      "off": {
+        "seconds": 7.25581,
+        "intervals_s": [
+          [
+            2.4247,
+            2.44893,
+            2.38139
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 2.41516
+      },
+      "on": {
+        "seconds": 6.40982,
+        "intervals_s": [
+          [
+            2.19974,
+            2.12416,
+            2.08485
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 2.104505
+      },
+      "saved_s": 0.84599,
+      "saved_pct": 11.6595,
+      "speedup": 1.13198,
+      "dispatch_scope": "measured run",
+      "calls": 96,
+      "shapes": {
+        "[1, 30, 16384, 128] kv=30 n=16384": 6,
+        "[1, 30, 16480, 128] kv=30 n=16480": 90
+      },
+      "models_marked": 1,
+      "note": "Three-step image sampler."
+    },
+    {
+      "id": "sdxl",
+      "name": "SDXL",
+      "width": 2048,
+      "height": 2048,
+      "frames": 1,
+      "size": "2048 × 2048",
+      "steps": 4,
+      "test": "sampler",
+      "first": "off",
+      "seeds": [
+        137740203719215
+      ],
+      "weights": [
+        "SDXL/intorealismUltra_v90.safetensors"
+      ],
+      "off": {
+        "seconds": 3.17725,
+        "intervals_s": [
+          [
+            0.93448,
+            0.74652,
+            0.74644,
+            0.74938
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 0.74652
+      },
+      "on": {
+        "seconds": 3.00257,
+        "intervals_s": [
+          [
+            0.81165,
+            0.73066,
+            0.72966,
+            0.73015
+          ]
+        ],
+        "finite": true,
+        "median_after_first_s": 0.73015
+      },
+      "saved_s": 0.17468,
+      "saved_pct": 5.4978,
+      "speedup": 1.05818,
+      "dispatch_scope": "measured run",
+      "calls": 40,
+      "shapes": {
+        "[2, 10, 16384, 64] kv=10 n=16384": 40
+      },
+      "models_marked": 1,
+      "note": "Four steps using IntoRealism Ultra v9. The 16,384-token calls qualify. The 4,096-token calls with 64-channel heads stay on Apple attention."
+    }
+  ],
+  "previous_versions": {
+    "source": "ff31567b6d0076db6eb33f1335fbe94a4e241c27377367e69d9a569b12db2a0b",
+    "tested": "9e8a8f32796f32394889c7c6c25eb193770d61893bc677c58e64883854d50a50",
+    "trials": [
+      {
+        "dtype": "torch.float16",
+        "width": 128,
+        "group": 1,
+        "mode": "running",
+        "equal": true,
+        "maxdiff": 0.0
+      },
+      {
+        "dtype": "torch.float16",
+        "width": 128,
+        "group": 1,
+        "mode": "tiled",
+        "equal": true,
+        "maxdiff": 0.0
+      },
+      {
+        "dtype": "torch.float16",
+        "width": 128,
+        "group": 4,
+        "mode": "tiled",
+        "equal": true,
+        "maxdiff": 0.0
+      },
+      {
+        "dtype": "torch.float16",
+        "width": 256,
+        "group": 1,
+        "mode": "tiled",
+        "equal": true,
+        "maxdiff": 0.0
+      },
+      {
+        "dtype": "torch.bfloat16",
+        "width": 128,
+        "group": 1,
+        "mode": "running",
+        "equal": true,
+        "maxdiff": 0.0
+      },
+      {
+        "dtype": "torch.bfloat16",
+        "width": 128,
+        "group": 1,
+        "mode": "tiled",
+        "equal": true,
+        "maxdiff": 0.0
+      },
+      {
+        "dtype": "torch.bfloat16",
+        "width": 128,
+        "group": 4,
+        "mode": "tiled",
+        "equal": true,
+        "maxdiff": 0.0
+      },
+      {
+        "dtype": "torch.bfloat16",
+        "width": 256,
+        "group": 1,
+        "mode": "tiled",
+        "equal": true,
+        "maxdiff": 0.0
+      }
+    ]
+  },
+  "bf16_fp16_d128": [
+    {
+      "dtype": "torch.bfloat16",
+      "n": 1024,
+      "h": 24,
+      "base_ms": 0.2029,
+      "metal_ms": 0.4323,
+      "ratio": 0.469,
+      "rel_L2": 0.016019
+    },
+    {
+      "dtype": "torch.bfloat16",
+      "n": 2048,
+      "h": 24,
+      "base_ms": 0.6396,
+      "metal_ms": 0.8451,
+      "ratio": 0.757,
+      "rel_L2": 0.016225
+    },
+    {
+      "dtype": "torch.bfloat16",
+      "n": 3072,
+      "h": 24,
+      "base_ms": 1.341,
+      "metal_ms": 1.3358,
+      "ratio": 1.004,
+      "rel_L2": 0.016899
+    },
+    {
+      "dtype": "torch.bfloat16",
+      "n": 4096,
+      "h": 24,
+      "base_ms": 2.2493,
+      "metal_ms": 1.9883,
+      "ratio": 1.131,
+      "rel_L2": 0.01709
+    },
+    {
+      "dtype": "torch.bfloat16",
+      "n": 4608,
+      "h": 24,
+      "base_ms": 2.8733,
+      "metal_ms": 2.4634,
+      "ratio": 1.166,
+      "rel_L2": 0.017424
+    },
+    {
+      "dtype": "torch.bfloat16",
+      "n": 6144,
+      "h": 24,
+      "base_ms": 5.3199,
+      "metal_ms": 3.859,
+      "ratio": 1.379,
+      "rel_L2": 0.017536
+    },
+    {
+      "dtype": "torch.bfloat16",
+      "n": 8192,
+      "h": 24,
+      "base_ms": 8.7836,
+      "metal_ms": 6.2865,
+      "ratio": 1.397,
+      "rel_L2": 0.018835
+    },
+    {
+      "dtype": "torch.bfloat16",
+      "n": 9280,
+      "h": 24,
+      "base_ms": 11.5289,
+      "metal_ms": 8.189,
+      "ratio": 1.408,
+      "rel_L2": 0.018607
+    },
+    {
+      "dtype": "torch.bfloat16",
+      "n": 12288,
+      "h": 24,
+      "base_ms": 20.1689,
+      "metal_ms": 13.301,
+      "ratio": 1.516,
+      "rel_L2": 0.019779
+    },
+    {
+      "dtype": "torch.bfloat16",
+      "n": 16384,
+      "h": 24,
+      "base_ms": 35.8626,
+      "metal_ms": 22.6561,
+      "ratio": 1.583,
+      "rel_L2": 0.021201
+    },
+    {
+      "dtype": "torch.float16",
+      "n": 1024,
+      "h": 24,
+      "base_ms": 0.2022,
+      "metal_ms": 0.4221,
+      "ratio": 0.479,
+      "rel_L2": 0.015782
+    },
+    {
+      "dtype": "torch.float16",
+      "n": 2048,
+      "h": 24,
+      "base_ms": 0.6332,
+      "metal_ms": 0.8446,
+      "ratio": 0.75,
+      "rel_L2": 0.016025
+    },
+    {
+      "dtype": "torch.float16",
+      "n": 3072,
+      "h": 24,
+      "base_ms": 1.374,
+      "metal_ms": 1.3839,
+      "ratio": 0.993,
+      "rel_L2": 0.01609
+    },
+    {
+      "dtype": "torch.float16",
+      "n": 4096,
+      "h": 24,
+      "base_ms": 2.2465,
+      "metal_ms": 1.9793,
+      "ratio": 1.135,
+      "rel_L2": 0.01624
+    },
+    {
+      "dtype": "torch.float16",
+      "n": 4608,
+      "h": 24,
+      "base_ms": 2.9803,
+      "metal_ms": 2.4123,
+      "ratio": 1.235,
+      "rel_L2": 0.016351
+    },
+    {
+      "dtype": "torch.float16",
+      "n": 6144,
+      "h": 24,
+      "base_ms": 4.9947,
+      "metal_ms": 3.8277,
+      "ratio": 1.305,
+      "rel_L2": 0.016279
+    },
+    {
+      "dtype": "torch.float16",
+      "n": 8192,
+      "h": 24,
+      "base_ms": 8.8372,
+      "metal_ms": 6.2868,
+      "ratio": 1.406,
+      "rel_L2": 0.016415
+    },
+    {
+      "dtype": "torch.float16",
+      "n": 9280,
+      "h": 24,
+      "base_ms": 11.5636,
+      "metal_ms": 8.1982,
+      "ratio": 1.411,
+      "rel_L2": 0.01657
+    },
+    {
+      "dtype": "torch.float16",
+      "n": 12288,
+      "h": 24,
+      "base_ms": 20.0995,
+      "metal_ms": 13.2891,
+      "ratio": 1.512,
+      "rel_L2": 0.016546
+    },
+    {
+      "dtype": "torch.float16",
+      "n": 16384,
+      "h": 24,
+      "base_ms": 36.1723,
+      "metal_ms": 23.0184,
+      "ratio": 1.571,
+      "rel_L2": 0.016664
+    }
+  ],
+  "by_shape": [
+    {
+      "model_shape": "Ideogram",
+      "n": 3390,
+      "width": 256,
+      "heads": 18,
+      "kv_heads": 18,
+      "batch": 1,
+      "base_ms": 3.3429,
+      "metal_ms": 3.169,
+      "ratio": 1.055,
+      "relative_l2": 0.017291
+    },
+    {
+      "model_shape": "Ideogram",
+      "n": 4414,
+      "width": 256,
+      "heads": 18,
+      "kv_heads": 18,
+      "batch": 1,
+      "base_ms": 5.2729,
+      "metal_ms": 4.7778,
+      "ratio": 1.104,
+      "relative_l2": 0.017526
+    },
+    {
+      "model_shape": "Ideogram",
+      "n": 6462,
+      "width": 256,
+      "heads": 18,
+      "kv_heads": 18,
+      "batch": 1,
+      "base_ms": 11.4412,
+      "metal_ms": 9.384,
+      "ratio": 1.219,
+      "relative_l2": 0.018287
+    },
+    {
+      "model_shape": "Ideogram",
+      "n": 8510,
+      "width": 256,
+      "heads": 18,
+      "kv_heads": 18,
+      "batch": 1,
+      "base_ms": 19.7809,
+      "metal_ms": 15.6231,
+      "ratio": 1.266,
+      "relative_l2": 0.018811
+    },
+    {
+      "model_shape": "Krea",
+      "n": 3097,
+      "width": 128,
+      "heads": 48,
+      "kv_heads": 12,
+      "batch": 1,
+      "base_ms": 2.2845,
+      "metal_ms": 2.1581,
+      "ratio": 1.059,
+      "relative_l2": 0.016547
+    },
+    {
+      "model_shape": "Krea",
+      "n": 4121,
+      "width": 128,
+      "heads": 48,
+      "kv_heads": 12,
+      "batch": 1,
+      "base_ms": 3.9559,
+      "metal_ms": 3.3855,
+      "ratio": 1.168,
+      "relative_l2": 0.016903
+    },
+    {
+      "model_shape": "Krea",
+      "n": 6169,
+      "width": 128,
+      "heads": 48,
+      "kv_heads": 12,
+      "batch": 1,
+      "base_ms": 8.4916,
+      "metal_ms": 6.7376,
+      "ratio": 1.26,
+      "relative_l2": 0.017331
+    },
+    {
+      "model_shape": "Krea",
+      "n": 8217,
+      "width": 128,
+      "heads": 48,
+      "kv_heads": 12,
+      "batch": 1,
+      "base_ms": 15.2821,
+      "metal_ms": 11.3663,
+      "ratio": 1.345,
+      "relative_l2": 0.018338
+    },
+    {
+      "model_shape": "SDXL",
+      "n": 4096,
+      "width": 64,
+      "heads": 10,
+      "kv_heads": 10,
+      "batch": 2,
+      "base_ms": 0.8788,
+      "metal_ms": 1.1724,
+      "ratio": 0.75,
+      "relative_l2": 0.016864
+    },
+    {
+      "model_shape": "SDXL",
+      "n": 6144,
+      "width": 64,
+      "heads": 10,
+      "kv_heads": 10,
+      "batch": 2,
+      "base_ms": 1.9879,
+      "metal_ms": 1.9256,
+      "ratio": 1.032,
+      "relative_l2": 0.017058
+    },
+    {
+      "model_shape": "SDXL",
+      "n": 8192,
+      "width": 64,
+      "heads": 10,
+      "kv_heads": 10,
+      "batch": 2,
+      "base_ms": 3.2588,
+      "metal_ms": 2.943,
+      "ratio": 1.107,
+      "relative_l2": 0.018142
+    },
+    {
+      "model_shape": "SDXL",
+      "n": 12288,
+      "width": 64,
+      "heads": 10,
+      "kv_heads": 10,
+      "batch": 2,
+      "base_ms": 7.0884,
+      "metal_ms": 5.6401,
+      "ratio": 1.257,
+      "relative_l2": 0.019368
+    },
+    {
+      "model_shape": "SDXL",
+      "n": 16384,
+      "width": 64,
+      "heads": 10,
+      "kv_heads": 10,
+      "batch": 2,
+      "base_ms": 12.519,
+      "metal_ms": 9.7321,
+      "ratio": 1.286,
+      "relative_l2": 0.019108
+    },
+    {
+      "model_shape": "MOSS",
+      "n": 3095,
+      "width": 128,
+      "heads": 24,
+      "kv_heads": 24,
+      "batch": 1,
+      "base_ms": 1.1183,
+      "metal_ms": 1.4997,
+      "ratio": 0.746,
+      "relative_l2": 0.016839
+    },
+    {
+      "model_shape": "MOSS",
+      "n": 4119,
+      "width": 128,
+      "heads": 24,
+      "kv_heads": 24,
+      "batch": 1,
+      "base_ms": 1.9185,
+      "metal_ms": 2.121,
+      "ratio": 0.905,
+      "relative_l2": 0.017287
+    },
+    {
+      "model_shape": "MOSS",
+      "n": 4375,
+      "width": 128,
+      "heads": 24,
+      "kv_heads": 24,
+      "batch": 1,
+      "base_ms": 2.221,
+      "metal_ms": 2.3184,
+      "ratio": 0.958,
+      "relative_l2": 0.017347
+    },
+    {
+      "model_shape": "MOSS",
+      "n": 5143,
+      "width": 128,
+      "heads": 24,
+      "kv_heads": 24,
+      "batch": 1,
+      "base_ms": 3.0208,
+      "metal_ms": 2.9825,
+      "ratio": 1.013,
+      "relative_l2": 0.017355
+    },
+    {
+      "model_shape": "MOSS",
+      "n": 5655,
+      "width": 128,
+      "heads": 24,
+      "kv_heads": 24,
+      "batch": 1,
+      "base_ms": 3.5339,
+      "metal_ms": 3.403,
+      "ratio": 1.038,
+      "relative_l2": 0.017695
+    },
+    {
+      "model_shape": "MOSS",
+      "n": 6167,
+      "width": 128,
+      "heads": 24,
+      "kv_heads": 24,
+      "batch": 1,
+      "base_ms": 4.1895,
+      "metal_ms": 3.8798,
+      "ratio": 1.08,
+      "relative_l2": 0.017997
+    },
+    {
+      "model_shape": "Fibo",
+      "n": 3072,
+      "width": 128,
+      "heads": 28,
+      "kv_heads": 28,
+      "batch": 2,
+      "base_ms": 2.4125,
+      "metal_ms": 2.6744,
+      "ratio": 0.902,
+      "relative_l2": 0.016775
+    },
+    {
+      "model_shape": "Fibo",
+      "n": 4096,
+      "width": 128,
+      "heads": 28,
+      "kv_heads": 28,
+      "batch": 2,
+      "base_ms": 4.2827,
+      "metal_ms": 4.1183,
+      "ratio": 1.04,
+      "relative_l2": 0.017213
+    },
+    {
+      "model_shape": "Fibo",
+      "n": 4352,
+      "width": 128,
+      "heads": 28,
+      "kv_heads": 28,
+      "batch": 2,
+      "base_ms": 4.7949,
+      "metal_ms": 4.5519,
+      "ratio": 1.053,
+      "relative_l2": 0.017129
+    },
+    {
+      "model_shape": "Fibo",
+      "n": 5120,
+      "width": 128,
+      "heads": 28,
+      "kv_heads": 28,
+      "batch": 2,
+      "base_ms": 6.621,
+      "metal_ms": 5.9019,
+      "ratio": 1.122,
+      "relative_l2": 0.017446
+    },
+    {
+      "model_shape": "Fibo",
+      "n": 5632,
+      "width": 128,
+      "heads": 28,
+      "kv_heads": 28,
+      "batch": 2,
+      "base_ms": 7.937,
+      "metal_ms": 7.0161,
+      "ratio": 1.131,
+      "relative_l2": 0.017519
+    },
+    {
+      "model_shape": "Fibo",
+      "n": 6144,
+      "width": 128,
+      "heads": 28,
+      "kv_heads": 28,
+      "batch": 2,
+      "base_ms": 9.5634,
+      "metal_ms": 8.1642,
+      "ratio": 1.171,
+      "relative_l2": 0.017724
+    }
+  ],
+  "moss_cutoff_check": {
+    "small_off": "d3531a4c8d1308738febd4c8cc0a803ae51e45b7539e5de1d6615525254e3565",
+    "small_on": "d3531a4c8d1308738febd4c8cc0a803ae51e45b7539e5de1d6615525254e3565",
+    "int8_calls_1024": 0,
+    "int8_shapes_1248": {
+      "[1, 24, 6107, 128] kv=24 n=6107": 42,
+      "[1, 24, 6167, 128] kv=24 n=6167": 42
+    }
+  }
+}

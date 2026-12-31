@@ -26,6 +26,8 @@ BACKEND_PYTORCH = "pytorch"
 BACKEND_COMFY = "comfy_default"
 BACKEND_INT8 = "dense_metal_v2"
 BACKEND_INT8_ACCURATE = "dense_metal"
+BACKEND_INT8_AUTO = "dense_metal_auto"
+BACKEND_STANDARD = "standard_apple"
 # Former names; saved workflows keep running the same backend.
 LEGACY_BACKENDS = {"int8_dense_accurate": BACKEND_INT8_ACCURATE,
                    "int8_dense_approximate": BACKEND_INT8}
@@ -36,6 +38,8 @@ BACKENDS = (
     BACKEND_COMFY,
     BACKEND_INT8_ACCURATE,
     BACKEND_INT8,
+    BACKEND_INT8_AUTO,
+    BACKEND_STANDARD,
 )
 
 _registered = False
@@ -114,12 +118,25 @@ def is_our_dense_override(value: Any) -> bool:
 
 
 def apply_attention_backend(model: Any, backend: str):
-    """Clone ``model`` and select one exact dense-attention dispatcher."""
+    """Clone a model, keeping a default separate from explicit overrides."""
     backend = LEGACY_BACKENDS.get(backend, backend)
     if backend not in BACKENDS:
         raise ValueError(f"backend must be one of {BACKENDS}")
     if backend == BACKEND_CURRENT:
         return model.clone()
+    if backend in (BACKEND_INT8_AUTO, BACKEND_STANDARD):
+        # Some custom nodes use a MODEL socket for a non-ModelPatcher runtime.
+        if (not isinstance(getattr(model, "model_options", None), dict)
+                or not isinstance(model.model_options.get("transformer_options", {}), dict)
+                or not callable(getattr(model, "clone", None))):
+            return model
+        patched = model.clone()
+        options = patched.model_options.setdefault("transformer_options", {})
+        if backend == BACKEND_STANDARD:
+            options[attn_router_mps.AUTO_INT8_KEY] = False
+        else:
+            options.setdefault(attn_router_mps.AUTO_INT8_KEY, True)
+        return patched
 
     function = _backend_function(backend)
     current = model.model_options.get("transformer_options", {})
@@ -136,6 +153,7 @@ def apply_attention_backend(model: Any, backend: str):
 
     patched = model.clone()
     options = patched.model_options.setdefault("transformer_options", {})
+    options.pop(attn_router_mps.AUTO_INT8_KEY, None)
     options[attn_router_mps.DENSE_BACKEND_KEY] = function
     options[attn_router_mps.DENSE_BACKEND_NAME_KEY] = backend
     # Sparse attention remains the outer approximation. Its dense fallback
@@ -152,6 +170,10 @@ def install():
     global _registered
     if _registered or not _mps_available():
         return
+    if attn_router_mps._installed:
+        from . import attention_settings
+        from server import PromptServer
+        attention_settings.install(PromptServer.instance)
     try:
         import comfy.ldm.modules.attention as attention
     except Exception:
@@ -178,7 +200,10 @@ class AppleSiliconAttentionBackend:
     CATEGORY = "Apple Silicon/model"
     DESCRIPTION = (
         "Select dense attention for this model only. automatic/current leaves "
-        "the incoming model unchanged; apple_silicon_mps_auto uses the measured "
+        "the incoming model unchanged, including the ComfyUI setting. "
+        "dense_metal_auto enables the same low-priority INT8 policy as Settings. "
+        "standard_apple opts out without disturbing model-specific fusions. "
+        "apple_silicon_mps_auto forces the measured "
         "per-call Metal router; pytorch selects ComfyUI's PyTorch backend; "
         "comfy_default bypasses the Apple router and uses the startup default. "
         "dense_metal (M5, opt-in; formerly int8_dense_accurate) quantizes unmasked "
@@ -189,10 +214,9 @@ class AppleSiliconAttentionBackend:
         "int8_dense_approximate) is the earlier kernel: about 8% less attention "
         "time, with about 2.4x the error on long clips. Other calls "
         "use the Apple router. "
-        "Compatible with H3 sparse attention: sparse calls remain outermost and "
-        "declined calls use the selected dense backend, so with INT8 selected those "
-        "protected calls are quantized too. Comfy Kitchen CUDA attention is not "
-        "available on MPS."
+        "H3 recipes take priority over dense_metal_auto. The explicit dense_metal "
+        "and dense_metal_v2 choices also quantize eligible calls that H3 sparse "
+        "attention declines, including protected steps."
     )
     FUNCTION = "patch"
     RETURN_TYPES = ("MODEL",)
@@ -205,7 +229,7 @@ class AppleSiliconAttentionBackend:
                 "model": ("MODEL",),
                 "backend": (list(BACKENDS), {
                     "default": BACKEND_CURRENT,
-                    "tooltip": "dense_metal (recommended) and dense_metal_v2 are the approximate choices: M5 only, never a default.",
+                    "tooltip": "automatic/current follows the incoming model. standard_apple opts out. dense_metal_auto requests the global INT8 policy for just this model. dense_metal and dense_metal_v2 retain their explicit long-sequence behavior.",
                 }),
             },
         }

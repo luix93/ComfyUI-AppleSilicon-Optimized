@@ -52,6 +52,29 @@ def test_strided_inputs_and_output_avoid_layout_copies():
     assert torch.equal(buffer.transpose(1, 2), contiguous)
 
 
+@requires_m5
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16])
+@pytest.mark.parametrize("dim,kv", [(64, 4), (128, 1), (256, 4)])
+def test_auto_wide_and_grouped_layouts(monkeypatch, dtype, dim, kv):
+    monkeypatch.setenv("ASFP8_INT8_ATTN_MIN_TOKENS", "1024")
+    q = _tensors(2, 1073, 4, dim, dtype=dtype, seed=13).transpose(1, 2)
+    k, v = (_tensors(2, 1167, kv, dim, dtype=dtype, seed=i).transpose(1, 2) for i in (14, 15))
+    with torch.inference_mode():
+        out = i8.try_auto(q, k, v, 4, skip_reshape=True, enable_gqa=(kv != 4))
+        assert out.shape == (2, 1073, 4 * dim)
+        out = out.view(2, 1073, 4, dim).transpose(1, 2)
+        assert torch.isfinite(out).all()
+        if kv != 4:
+            assert i8.try_auto(q, k, v, 4, skip_reshape=True) is None
+            k, v = (t.repeat_interleave(4 // kv, dim=1) for t in (k, v))
+        ref = i8.attention(q, k, v, numerics="tiled")
+        assert torch.equal(out, ref)
+        assert _rel(out, q, k, v) < 0.035
+        # Legacy explicit backends have the same head constraints as before.
+        if dim != 128:
+            assert not i8.eligible(q, k, v, "tiled")
+
+
 def test_ineligible_shapes_are_rejected_without_dispatch(monkeypatch):
     monkeypatch.setattr(i8, "supported", lambda: True)
     cpu = torch.zeros(1, 2, 2048, 128, dtype=torch.bfloat16)

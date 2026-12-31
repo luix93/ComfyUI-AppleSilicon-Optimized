@@ -43,6 +43,16 @@ _CHIP_RE = re.compile(r"^Apple M(\d+)(?:\s+(\w+))?$")
 MATRIX_UNIT_GENERATION = 5
 
 
+def comfy_training():
+    """ComfyUI can run parts of a training step with gradients disabled."""
+    mm = sys.modules.get("comfy.model_management")
+    return getattr(mm, "in_training", False)
+
+
+def inference_only():
+    return not torch.is_grad_enabled() and not comfy_training()
+
+
 def cpu_brand():
     """machdep.cpu.brand_string, e.g. 'Apple M5 Ultra'; '' when unreadable."""
     try:

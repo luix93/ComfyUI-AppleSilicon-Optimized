@@ -1,10 +1,10 @@
-"""Single-token text generation straight from INT8 and 4-bit ConvRot weights, byte for byte the BF16 result.
+"""Text products from INT8, W4 and W3 ConvRot weights with the BF16 reference arithmetic.
 
 ComfyUI runs text encoders at full precision: a quantized ConvRot layer is converted to
 a BF16 matrix and multiplied with `F.linear`. `textgen_cache` keeps those matrices for
 the length of a generation, which costs two bytes per parameter of memory (15 GiB for
 Qwen3-VL 8B) and leaves each token waiting on twice the memory traffic the checkpoint
-needs. This patch reads the INT8 weights themselves in the one-token steps and keeps
+needs. This patch reads the packed weights themselves in the one-token steps and keeps
 no converted copy.
 
 The bytes are the same because every step of the original is reproduced, not
@@ -14,7 +14,7 @@ approximated. Measured on torch 2.15 / macOS 27 and checked again at run time:
   integer fast Hadamard and rounds `float(sum) * scale`. The two agree on about 99.92%
   of the weights; the positions where they do not are found once per layer, while the
   prompt is processed with the converted matrix anyway, and stored as a short list per row.
-  The 4-bit decode (asym_w4a8_int8) sums values that fit fp32 exactly, so it needs no list.
+  The W3 and W4 decode (asym_w4a8_int8) sums values that fit fp32 exactly, so it needs no list.
 - `F.linear` on one row dispatches PyTorch's `gemv_nt<bfloat, _, 8>` (Gemv.h). The kernel
   keeps its lane layout, its interleave and its single rounding.
 - `F.linear` on a few rows runs on the matrix unit; its addition tree was recovered with
@@ -28,7 +28,7 @@ original path. Each layer must also reproduce `F.linear` on two random inputs, a
 layer ComfyUI's own output. Anything else (bias, LoRA applied at run time, other layouts and
 dtypes) takes the original path.
 
-Steps with 2 to 8 rows (speculative decoding) have a kernel too. It is slower than multiplying
+Steps with 2 to 16 rows (speculative decoding) have a kernel too. It is slower than multiplying
 by a converted matrix, so it only runs for layers whose matrix does not fit the cache.
 
 `ASFP8_TEXTGEN_DIRECT=0` disables it, `ASFP8_TEXTGEN_DIRECT_BLOCK=0` only the fused layer.
@@ -44,6 +44,7 @@ import torch
 TAG = '[AppleSilicon-Optimized/textgen_direct]'
 _libraries = {}
 PLAIN = ('bf16',)
+W3 = 3  # existing kinds use False for INT8 and True for grouped W4
 _luts = {}
 _dead = False
 last_stats = {}
@@ -53,13 +54,16 @@ def enabled():
     return not _dead and os.environ.get('ASFP8_TEXTGEN_DIRECT', '1') == '1'
 
 
-def library(kind=None):
-    """Compiled kernels: the weight kernels for one (ConvRot block size, 4-bit) pair or for BF16, or the glue (None)."""
-    if kind not in _libraries:
+def library(kind=None, *, wide=False):
+    """Compiled kernels: the weight kernels for one (ConvRot block size, weight format) pair or for BF16, or the glue (None)."""
+    key = (kind, 16) if wide else kind
+    if key not in _libraries:
         define = '' if kind is None else '#define GROUP 256\n#define PLAIN\n' if kind == PLAIN else \
-            f'#define GROUP {kind[0]}\n' + ('#define W4\n' if kind[1] else '')
-        _libraries[kind] = torch.mps.compile_shader(define + Path(__file__).with_suffix('.metal').read_text())
-    return _libraries[kind]
+            f'#define GROUP {kind[0]}\n' + ('#define W3\n' if kind[1] == W3 else '#define W4\n' if kind[1] else '')
+        if wide:
+            define += '#define VERIFY_BANKS 2\n'
+        _libraries[key] = torch.mps.compile_shader(define + Path(__file__).with_suffix('.metal').read_text())
+    return _libraries[key]
 
 
 # ---- does this machine's PyTorch add in the order the kernels reproduce? ------------------------------
@@ -70,16 +74,26 @@ _selftests = {}
 def _noise_layer(kind, device):
     """A layer whose products are nothing but rounding error: the second half of every row is minus the first."""
     from types import SimpleNamespace
-    block, four = kind
+    block, grouped = kind
     n, k, half = 1024, 4096, 2048
-    generator = torch.Generator().manual_seed(block + four)
-    if four:
+    generator = torch.Generator().manual_seed(block + grouped)
+    if grouped:
         from comfy_kitchen.backends.eager.w4a8_int8 import dequantize_w4a8_int8_weight
-        codes = torch.randint(0, 256, (n, k // 2), generator=generator, dtype=torch.int32)
-        codes[:, half // 2:] = codes[:, :half // 2] ^ 0xff      # code i -> 15 - i, the opposite level
+        if grouped == W3:
+            # Complement both bit planes independently. This also probes the
+            # installed Kitchen decoder without relying on its private packer.
+            codes = torch.randint(0, 256, (n, 3 * k // 8), generator=generator, dtype=torch.int32)
+            for plane in (codes[:, :k // 4], codes[:, k // 4:]):
+                mid = plane.shape[1] // 2
+                plane[:, mid:] = plane[:, :mid] ^ 0xff
+        else:
+            codes = torch.randint(0, 256, (n, k // 2), generator=generator, dtype=torch.int32)
+            codes[:, half // 2:] = codes[:, :half // 2] ^ 0xff      # code i -> 15 - i, the opposite level
         rel = (torch.rand((n, k // 16), generator=generator) * 1.5 + .4).to(torch.float8_e4m3fn)
         rel[:, half // 16:] = rel[:, :half // 16].clone()
         level = torch.tensor([4., 12., 21., 32., 45., 60., 80., 110.])
+        if grouped == W3:
+            level = level[1::2]
         q = codes.to(torch.uint8).view(torch.int8).to(device)
         rel, book = rel.to(device), torch.cat((-level.flip(0), level)).to(device)
         channel = (torch.rand(n, generator=generator) * 1e-3 + 1e-5).to(device)
@@ -104,8 +118,12 @@ def selftest(kind, device):
     key = (kind, str(device))
     if key not in _selftests:
         _selftests[key] = (False, False)
-        module, weight, generator = _noise_layer(kind, device)
-        d = learn(module, weight)
+        try:
+            module, weight, generator = _noise_layer(kind, device)
+            d = learn(module, weight)
+        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as err:
+            logging.warning('%s %s self-test unavailable, keeping ComfyUI: %s', TAG, kind, err)
+            return _selftests[key]
         if d is not None:
             same = {}
             for rows in (1, 2, 3, 5, 8):
@@ -124,7 +142,7 @@ def selftest(kind, device):
 # ---- one layer -----------------------------------------------------------------------------------
 
 class Direct:
-    """What the kernels need for one INT8 or 4-bit ConvRot weight, valid while the source tensors are the same.
+    """What the kernels need for one INT8 or grouped ConvRot weight, valid while the source tensors are the same.
 
     It outlives a generation, so it must not keep the weight alive: the source tensors are weak references, and
     `q` and `rel` are only set while a generation runs (`release`). A weight that was unloaded and comes back as
@@ -188,14 +206,24 @@ def candidate(module, embedding=False):
             return None
         return q, None, scale, None, n, k, block
     if layout == 'AsymW4A8Int8Layout':
-        n, k = q.shape[0], q.shape[1] * 2
+        if not isinstance(book, torch.Tensor) or scale.ndim != 2 or not isinstance(channel, torch.Tensor):
+            return None
+        n, k = q.shape[0], scale.shape[1] * 16
+        bits = 3 if book.numel() == 8 else 4
+        if bits == 3 and os.environ.get('ASFP8_TEXTGEN_W3', '1') != '1':
+            return None
         if (getattr(params, 'mma_packed', False) or params.correction is not None or params.group_size != 16 or block != 256
-                or k % 256 or k >= 1 << 16 or book is None or book.numel() != 16 or book.device != q.device
+                or k == 0 or k % 256 or k >= 1 << 16 or book.numel() != 1 << bits or q.shape[1] * 8 != bits * k
+                or book.device != q.device
                 or scale.dtype != torch.float8_e4m3fn or tuple(scale.shape) != (n, k // 16) or not scale.is_contiguous()
-                or channel is None or channel.numel() != n or channel.device != q.device):
+                or channel.numel() != n or channel.device != q.device):
             return None
         return q, scale, channel, book, n, k, block
     return None
+
+
+def _kind(found):
+    return found[6], W3 if found[3] is not None and found[3].numel() == 8 else found[1] is not None
 
 
 def current(module):
@@ -211,7 +239,7 @@ def current(module):
         return d
     # Other tensors. An encoder that was offloaded in between is the same weight; a patched one is not.
     found = candidate(module, getattr(module, 'num_embeddings', None) is not None)
-    if found is not None and (found[4], found[5], (found[6], found[1] is not None)) == (d.n, d.k, d.kind):
+    if found is not None and (found[4], found[5], _kind(found)) == (d.n, d.k, d.kind):
         scale = _channel(found)
         if torch.equal(_checksums(found, scale), d.sums) and torch.equal(scale.view(torch.int32), d.scale.view(torch.int32)):
             d.bind(module)
@@ -221,7 +249,7 @@ def current(module):
 
 
 def _channel(found):
-    """Channel scales followed by the 16 codebook levels (zeros for INT8)."""
+    """Channel scales followed by the codebook levels (zeros for INT8)."""
     q, _, channel, book, n, _, _ = found
     flat = channel.detach().float().reshape(-1)
     flat = flat.expand(n) if flat.numel() == 1 else flat
@@ -237,7 +265,7 @@ def _checksums(found, scale):
 
 
 def plain(weight):
-    """The same record for a BF16 matrix, so a fused layer can read encoders that are not INT8 or 4-bit.
+    """The same record for a BF16 matrix, so a fused layer can read uncompressed encoders.
 
     Valid only while the caller holds the matrix: `part` checks that it is still the one in use."""
     if (type(weight) not in (torch.Tensor, torch.nn.Parameter) or weight.ndim != 2 or weight.dtype != torch.bfloat16
@@ -297,9 +325,11 @@ def gemv(d, x, residual=None, out=None):
 
 
 def gemm(d, x):
-    """x [1, S, K] -> [1, S, N] for 2..8 rows."""
+    """x [1, S, K] -> [1, S, N] for 2..16 verification rows."""
+    if not 2 <= x.shape[1] <= 16:
+        raise ValueError("the verifier accepts 2 to 16 rows")
     y = torch.empty((1, x.shape[1], d.n), device=x.device, dtype=torch.bfloat16)
-    library(d.kind).gemm(*d.args, x, y, x.shape[1], d.k, d.n, **_groups(d.n))
+    library(d.kind, wide=x.shape[1] > 8).gemm(*d.args, x, y, x.shape[1], d.k, d.n, **_groups(d.n))
     return y
 
 
@@ -326,7 +356,7 @@ def learn(module, weight=None, embedding=False):
                                or tuple(weight.shape) != (n, k) or not weight.is_contiguous()):
         return None
     d = Direct()
-    d.n, d.k, d.kind = n, k, (block, rel is not None)
+    d.n, d.k, d.kind = n, k, _kind(found)
     d.bind(module)
     d.scale = _channel(found)
     d.sums = _checksums(found, d.scale)
@@ -367,7 +397,30 @@ def learn(module, weight=None, embedding=False):
 
 # ---- one generation ------------------------------------------------------------------------------
 
-MAX_ROWS = 8
+MAX_ROWS = 16
+
+
+@functools.lru_cache(maxsize=32)
+def _verified_wide(kind, device):
+    # Do not pay for the extra pipeline or affect single-row/short verification
+    # when the checkpoint never asks for 9..16 rows.
+    try:
+        module, weight, generator = _noise_layer(kind, device)
+        d = learn(module, weight)
+        if d is None:
+            return False
+        for size in (9, 12, 16):
+            x = torch.randn((1, size, d.k), generator=generator)
+            x[..., d.k // 2:] = x[..., :d.k // 2]
+            x = x.to(device, torch.bfloat16)
+            ref = torch.nn.functional.linear(x, weight)
+            if not torch.equal(gemm(d, x).view(torch.int16), ref.view(torch.int16)):
+                logging.info('%s %s wide verification differs on this GPU; keeping ComfyUI.', TAG, kind)
+                return False
+        return True
+    except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as err:
+        logging.warning('%s wide verification unavailable: %s', TAG, err)
+        return False
 
 
 def _rows(x):
@@ -386,6 +439,8 @@ def product(state, module, x):
         return None
     d = current(module)
     if d is None or x.shape[-1] != d.k:
+        return None
+    if rows > 8 and (os.environ.get('ASFP8_TEXTGEN_M16', '1') != '1' or not _verified_wide(d.kind, x.device)):
         return None
     state['rows'] += 1
     y = gemv(d, x) if rows == 1 else gemm(d, x)
@@ -500,8 +555,21 @@ def _find_tied_tables(state, model):
 
 
 def speculative(model, mtp):
-    """Whether this generation multiplies several rows per step (multi-token prediction)."""
-    return bool(mtp) and any(getattr(m, 'mtp', None) is not None and hasattr(m, '_generate_mtp') for m in model.modules())
+    """Budget for multi-row verification by either a native MTP head or DFlash.
+
+    Muse-Glimmer only has the latter. One-token GEMV would discard its
+    prepared weights and force a fresh conversion on every verified block.
+    Comfy normalizes the UI's auto/off values to True/False.
+    """
+    if not mtp or mtp == 'off':
+        return False
+    draft = mtp in ('dflash auto', 'dflash8', 'dflash16')
+    for module in model.modules():
+        if (draft or mtp is True or mtp == 'auto') and getattr(module, 'dflash', None) is not None:
+            return True
+        if not draft and getattr(module, 'mtp', None) is not None and hasattr(module, '_generate_mtp'):
+            return True
+    return False
 
 
 def several_rows():
@@ -510,7 +578,7 @@ def several_rows():
 
 
 def attach(model, rows=False):
-    """Route the one-row products of this model through the kernels until `detach`; with `rows`, 2 to 8 rows too."""
+    """Route the one-row products of this model through the kernels until `detach`; with `rows`, 2 to 16 rows too."""
     if not enabled() or os.environ.get('PYTORCH_MPS_FAST_MATH', '0') != '0':
         return None
     state = dict(live=True, overrides=[], rows=0, blocks=0, learned=0, pending={}, seen=set(), rows_direct=set(),
@@ -523,7 +591,7 @@ def attach(model, rows=False):
             continue
         found = candidate(module, table)
         if (found is None or module._forward_hooks or module._forward_pre_hooks or 'forward' in module.__dict__
-                or not selftest((found[6], found[1] is not None), found[0].device)[0]):
+                or not selftest(_kind(found), found[0].device)[0]):
             continue
         state['pending'][id(module)] = module
         (_wrap_embedding if table else _wrap_linear)(state, module)
@@ -569,7 +637,7 @@ def no_room(state, module):
     """The matrix does not fit: multiply the several-row steps from the quantized weight as well."""
     found = candidate(module)
     if (found is not None and several_rows() is not False and found[5] % 256 == 0 and found[4] >= 1024
-            and selftest((found[6], found[1] is not None), found[0].device)[1]):
+            and selftest(_kind(found), found[0].device)[1]):
         state['rows_direct'].add(id(module))
 
 

@@ -13,7 +13,7 @@ from _patches import textgen_block as block, textgen_cache, textgen_direct as di
 
 DEVICE = torch.device('mps')
 BF = torch.bfloat16
-KINDS = [(256, False), (64, False), (16, False), (256, True)]
+KINDS = [(256, False), (64, False), (16, False), (256, True), (256, direct.W3)]
 
 
 @pytest.fixture(autouse=True)
@@ -44,10 +44,12 @@ def reproduced(kind=(256, False), rows=False):
 
 
 @pytest.mark.parametrize('kind', KINDS)
-@pytest.mark.parametrize('rows', [1, 2, 3, 4, 7, 8])
+@pytest.mark.parametrize('rows', [1, 2, 3, 4, 7, 8, 9, 12, 15, 16])
 def test_rounding_noise_matches_linear(kind, rows):
     # every product is the rounding error of a cancelling sum, so a different order cannot pass
     reproduced(kind, rows > 1)
+    if rows > 8 and not direct._verified_wide(kind, DEVICE):
+        pytest.skip("wide verification declined on this GPU")
     module, weight, g = direct._noise_layer(kind, DEVICE)
     d = direct.learn(module, weight)
     x = torch.randn((1, rows, d.k), generator=g)
@@ -103,7 +105,7 @@ def test_stale_weight_is_forgotten():
     assert direct.current(module) is None
 
 
-@pytest.mark.parametrize('four', [False, True])
+@pytest.mark.parametrize('four', [False, True, direct.W3])
 def test_reloaded_weight_is_recognized_and_never_kept_alive(four):
     import gc
     import weakref
@@ -408,3 +410,65 @@ def test_checked_qwen35_layer_leaves_its_result_in_the_input(monkeypatch):
             out, present = layer.forward(x, None, None, None, kv)
             assert x.eq(4).all() and out.eq(4).all() and present is (kv if step == 0 else None)
         assert state['blocks'] == 1
+
+def test_w3_requires_two_complete_planes_and_eight_levels(monkeypatch):
+    module, _, _ = direct._noise_layer((256, direct.W3), DEVICE)
+    assert direct._kind(direct.candidate(module)) == (256, direct.W3)
+    with monkeypatch.context() as local:
+        local.setenv('ASFP8_TEXTGEN_W3', '0')
+        assert direct.candidate(module) is None
+    w = module.weight
+    with monkeypatch.context() as local:
+        local.setattr(w._params, 'codebook', torch.ones(16, device=DEVICE))
+        assert direct.candidate(module) is None
+    w._qdata = w._qdata[:, :-32].contiguous()
+    assert direct.candidate(module) is None
+
+
+def test_w3_layout_is_guarded(monkeypatch):
+    kind = (256, direct.W3)
+    reproduced(kind)
+    module, _, _ = direct._noise_layer(kind, DEVICE)
+    assert direct._kind(direct.candidate(module)) == kind
+    params = module.weight._params
+    book = params.codebook
+    for wrong in (None, book[:4], book.repeat(2)):
+        params.codebook = wrong
+        assert direct.candidate(module) is None
+    params.codebook = book
+    with monkeypatch.context() as mp:
+        mp.setenv("ASFP8_TEXTGEN_W3", "0")
+        assert direct.candidate(module) is None
+    q = module.weight._qdata
+    module.weight._qdata = q[:, :-1].contiguous()
+    assert direct.candidate(module) is None
+    module.weight._qdata = q
+    params.mma_packed = True
+    assert direct.candidate(module) is None
+
+
+def test_old_kitchen_declines_unknown_decoders(monkeypatch):
+    def missing(*a, **k):
+        raise ImportError("decoder not installed")
+
+    monkeypatch.setattr(direct, "_noise_layer", missing)
+    monkeypatch.setattr(direct, "_selftests", {})
+    assert direct.selftest((256, direct.W3), DEVICE) == (False, False)
+
+
+@torch.inference_mode()
+def test_wide_rows_fall_back_locally(monkeypatch):
+    kind = (256, direct.W3)
+    reproduced(kind, True)
+    module, weight, g = direct._noise_layer(kind, DEVICE)
+    d = direct.learn(module, weight)
+    state = {"live": True, "rows": 0, "rows_direct": {id(module)}}
+    x = torch.randn((1, 17, d.k), generator=g).to(DEVICE, BF)
+    assert direct.product(state, module, x) is None
+    monkeypatch.setenv("ASFP8_TEXTGEN_M16", "0")
+    assert direct.product(state, module, x[:, :16]) is None
+    assert direct.product(state, module, x[:, :8]) is not None
+    monkeypatch.setenv("ASFP8_TEXTGEN_M16", "1")
+    monkeypatch.setattr(direct, "_verified_wide", lambda *args: False)
+    assert direct.product(state, module, x[:, :16]) is None
+    assert state["rows"] == 1

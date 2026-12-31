@@ -1,0 +1,30 @@
+{
+  "meta": {
+    "device": "Apple M5 Ultra",
+    "torch": "2.15.0",
+    "macOS": "27.0.1",
+    "python": "3.13.12"
+  },
+  "step": 0,
+  "grid": [
+    17,
+    32,
+    56
+  ],
+  "width": 896,
+  "height": 512,
+  "steps": 16,
+  "seed": 42,
+  "seconds": 5,
+  "prompt_sha": "38b8587d3506193ad17e91bad56a71c5b0ad29508eb7d78b76f36d4de31a5065",
+  "features_sha": "c16716d1720bd261cfa3a91c985bcd76b718e218cdb32d5317602a3e8fa11568",
+  "files": {
+    "canyon-13.pt": "4fe63175ab6052f6d1551f98a22190cad6ec06e9754af81de9295115d566bbd1",
+    "canyon-37.pt": "5ab541d34f29c5bf99019c822768e45168a69286c022aa453fc6e2931003e71d",
+    "canyon-19.pt": "342e3c8f88d20ff8443e19839a32cd13be308b8257a12478988f8769efb87cdb",
+    "canyon-2.pt": "05039a3b91eab00d2aaac859ab5fe4cfb3abc253de5a1928b33cc7c69e440a36",
+    "canyon-7.pt": "11cc77e1e4621781ea768bf55db52581b474b6a1379b4c3024c12de6bf36ebe4",
+    "canyon-31.pt": "65b29023bb103ac7f0b55fdf49fee81706ad77c82eb1ac46fc4f8e283c0dbeb6",
+    "canyon-25.pt": "4d3978a025a2c3895834d3cd6c9c1668af16d518154fe14cd7cf92d3398c49a7"
+  }
+}

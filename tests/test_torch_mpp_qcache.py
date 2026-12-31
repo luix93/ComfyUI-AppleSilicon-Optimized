@@ -1,4 +1,4 @@
-"""Byte-level regression coverage for the guarded 2.14 MPP query cache."""
+"""Byte-level regression coverage for the guarded MPP query cache."""
 import pytest
 import torch
 import torch.nn.functional as F
@@ -12,7 +12,10 @@ def _available():
             and patch._hardware())
 
 
-@pytest.mark.skipif(not _available(), reason='requires validated M5 Ultra / PyTorch 2.14')
+requires_mpp = pytest.mark.skipif(not _available(), reason='requires a supported MPS device and PyTorch build')
+
+
+@requires_mpp
 @pytest.mark.parametrize('heads,kv,seq', [(30,30,2048),(48,12,2051),(56,56,2111),
                                        (48,12,8306),(56,56,15458)])
 @pytest.mark.parametrize('scale', [None, 0., .2])
@@ -69,7 +72,7 @@ def test_unknown_version_falls_back_even_with_known_revision(monkeypatch):
     assert not patch._torch_build_supported()
 
 
-@pytest.mark.skipif(not _available(), reason='requires validated M5 Ultra / PyTorch 2.14')
+@requires_mpp
 @pytest.mark.parametrize('queries,keys', [(8192, 8192), (8200, 8713), (16384, 16896)])
 def test_qwen_large_target_queries_use_the_query_cache(monkeypatch, queries, keys):
     monkeypatch.setenv('ASFP8_ATTN_BACKEND', 'pytorch')
@@ -94,7 +97,7 @@ def test_qwen_large_target_queries_use_the_query_cache(monkeypatch, queries, key
             assert patch.maybe_attention(q, k, v) is None
 
 
-@pytest.mark.skipif(not _available(), reason='requires validated M5 Ultra / PyTorch 2.14')
+@requires_mpp
 @pytest.mark.parametrize('keys', [8192, 8217, 12288])
 def test_qwen_edit_layout_and_optouts(monkeypatch, keys):
     monkeypatch.setenv('ASFP8_ATTN_BACKEND', 'pytorch')
@@ -121,8 +124,8 @@ def test_qwen_edit_layout_and_optouts(monkeypatch, keys):
             monkeypatch.setenv(flag, '1')
 
 
-@pytest.mark.skipif(not _available(), reason='requires validated M5 Ultra / PyTorch 2.14')
-@pytest.mark.parametrize('seq', [8192, 16768, 30001, 32769, 44600, 65536])
+@requires_mpp
+@pytest.mark.parametrize('seq', [8192, 16768, 30001, 32769, 44600, 65536, 65537, 131071, 131072])
 @pytest.mark.parametrize('enabled', ['0', '1'])
 def test_h3_long_interleaved_attention_bytes(monkeypatch, seq, enabled):
     monkeypatch.setenv('ASFP8_H3_LONG_ATTN', enabled)
@@ -130,8 +133,10 @@ def test_h3_long_interleaved_attention_bytes(monkeypatch, seq, enabled):
     monkeypatch.setenv('ASFP8_MPP_QCACHE', '1')
     with torch.inference_mode():
         torch.manual_seed(seq)
-        storage = torch.randn(1, seq + 1, 3, 56, 128,
-                              device='mps', dtype=torch.bfloat16)
+        # A single random fill at 131,072 tokens would have over 2^31 elements.
+        storage = torch.empty(1, seq + 1, 3, 56, 128, device='mps', dtype=torch.bfloat16)
+        for chunk in storage.split(8192, dim=1):
+            chunk.copy_(torch.randn_like(chunk))
         q, k, v = [storage[:, 1:, i].transpose(1, 2) for i in range(3)]
         expected = F.scaled_dot_product_attention(q, k, v)
         actual = patch.maybe_attention(q, k, v)
@@ -140,20 +145,55 @@ def test_h3_long_interleaved_attention_bytes(monkeypatch, seq, enabled):
                            expected.cpu().contiguous().view(torch.uint8))
 
 
-@pytest.mark.skipif(not _available(), reason='requires validated M5 Ultra / PyTorch 2.14')
+@requires_mpp
 def test_extended_limit_is_h3_only(monkeypatch):
     monkeypatch.setenv('ASFP8_ATTN_BACKEND', 'pytorch')
     monkeypatch.setenv('ASFP8_MPP_QCACHE', '1')
     with torch.inference_mode():
         small = torch.zeros(1, 1, 1, 128, device='mps', dtype=torch.bfloat16)
-        for heads, seq, expected in [(56, 65536, True), (56, 65537, False),
+        for heads, seq, expected in [(56, 65536, True), (56, 65537, True),
+                                     (56, 109484, True), (56, 131072, True), (56, 131073, False),
                                      (30, 32768, True), (30, 32769, False)]:
             q = small.expand(1, heads, seq, 128)
             assert patch._supports(q, q, q, {}) == expected
 
+        monkeypatch.setenv('PYTORCH_MPS_FAST_MATH', '0')
+        monkeypatch.setenv('ASFP8_H3_PREFIX_QCACHE', '1')
+        q = small.expand(1, 56, 65537, 128)
+        k = small.expand(1, 56, 131072, 128)
+        over = small.expand(1, 56, 131073, 128)
+        assert not patch._supports(q, k, k, {})
+        assert patch._supports(q, k, k, {}, h3_protected=True) == patch.current_torch()
+        assert not patch._supports(q, over, over, {}, h3_protected=True)
+        assert not patch._supports(over, over, over, {})
+        assert not patch._supports(k, k, k, {'is_causal': True})
+        monkeypatch.setenv('ASFP8_MPP_QCACHE', '0')
+        assert not patch._supports(k, k, k, {})
+
+
+@requires_mpp
+def test_direct3d_keeps_separate_limit(monkeypatch):
+    from _patches import direct3d_fast
+    monkeypatch.setenv('ASFP8_ATTN_BACKEND', 'pytorch')
+    monkeypatch.setenv('ASFP8_MPP_QCACHE', '1')
+    monkeypatch.setenv('PYTORCH_MPS_FAST_MATH', '0')
+    monkeypatch.setenv('ASFP8_DIRECT3D_FAST', '1')
+    monkeypatch.setenv('ASFP8_DIRECT3D_ATTN', '1')
+    token = direct3d_fast.scope.set(True)
+    try:
+        with torch.inference_mode():
+            small = torch.zeros(1, 1, 1, 96, device='mps', dtype=torch.bfloat16)
+            k = small.expand(1, 16, 1024, 96)
+            for seq, expected in [(65536, True), (65537, False)]:
+                q = small.expand(1, 16, seq, 96)
+                assert patch._supports(q, k, k, {}) == expected
+    finally:
+        direct3d_fast.scope.reset(token)
+
 
 @pytest.mark.parametrize('heads,seq,expected', [(56,8191,False), (56,8192,True),
-                                               (56,65536,True), (56,65537,False),
+                                               (56,65536,True), (56,65537,True),
+                                               (56,131071,True), (56,131072,True), (56,131073,False),
                                                (40,44600,False)])
 def test_h3_long_schedule_scope_and_optout(monkeypatch, heads, seq, expected):
     from types import SimpleNamespace
@@ -171,10 +211,11 @@ def test_h3_long_schedule_scope_and_optout(monkeypatch, heads, seq, expected):
     assert not patch._h3_long_schedule(q, q)
 
 
-@pytest.mark.skipif(not _available(), reason='requires validated M5 Ultra / PyTorch 2.14')
-@pytest.mark.parametrize('rows,keys',[(2051,4159),(12352,24789),(33024,65023)])
+@requires_mpp
+@pytest.mark.parametrize('rows,keys',[(2051,4159),(12352,24789),(33024,65023),(8193,131072)])
 def test_h3_rectangular_protected_rows_require_scope_and_preserve_bytes(monkeypatch,rows,keys):
     if not patch.current_torch():pytest.skip('rectangular validation is 2.14.1/2.15.0 only')
+    monkeypatch.setenv('ASFP8_MPP_QCACHE','1')
     monkeypatch.setenv('ASFP8_ATTN_BACKEND','pytorch')
     monkeypatch.setenv('PYTORCH_MPS_FAST_MATH','0')
     monkeypatch.setenv('ASFP8_H3_PREFIX_QCACHE','1')

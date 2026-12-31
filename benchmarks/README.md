@@ -1,5 +1,35 @@
 # Benchmark reports
 
+- [ComfyUI 0.50.0 at `507b5830` (Dec 31)](m5-ultra-comfy050-dec31.md)
+  compares node registration, exported workflows and tests with the last timed build.
+
+- [MAGI-2 UniPC2 and Euler (Dec 31)](../integrations/magi2/UNIPC.md)
+  compares the same 10-second Breakwater shot with Spark 12.5% at eight and 16 steps.
+
+- [H3 query caching through 131,072 tokens (Dec 30)](m5-ultra-h3-131k.md)
+  covers 59 byte comparisons on three PyTorch releases, including irregular
+  lengths, protected rows and the sequence length of a 15-second 768p clip.
+
+- [INT8 Metal Dense Attention on M5 Ultra (Dec 30)](m5-ultra-dense-default.md)
+  compares the same workflows with the new setting off and on, including
+  2048 × 2048 Krea 2, MOSS and Ideogram 4 images and shorter video probes.
+
+- [New local models on ComfyUI 0.50 (Dec 29)](m5-ultra-comfy050-models-dec29.md)
+  covers 20 workflows, Wan ID-V2V, SDForcer geometry, material maps,
+  ImageSR math choices, real DFlash checkpoints and the on-device examples.
+
+- [Spark Metal for H3 on the M5 Ultra (Dec 29)](m5-ultra-h3-spark-dec29.md)
+  covers the 12.5% text-to-video experiment, saved controls, separate
+  grouping and weighting tests, exact-row checks and audio differences.
+
+- [MAGI-2 · Mac vanilla and optimized (Dec 29)](m5-ultra-magi2-dec29.md)
+  covers 896 × 512 and 640 × 352, the bit-exact BF16 path, dense and spatial
+  INT8, separate 10-second comparisons and RIFE timings.
+
+- [ComfyUI after v0.50.0 (Dec 29)](m5-ultra-comfy0500-dec29.md) covers
+  the 35 recurring workflows, extra model checks, the Lanczos change,
+  MOSS and FLUX.3 acceleration, and Qwen decoding.
+
 - [ComfyUI v0.47.1 (Dec 2)](m5-ultra-comfy0471-dec02.md): 35 cases repeat their bytes and the core changes no tested output; 13 stock-reference cases equal stock; Kitchen 0.2.42, `ops.py` and `llama.py` admissions; Flux token-chunking fallback; a heat-soak note on long jobs.
 
 - [Pixal3D and Trellis 2 image-to-3D (Nov 13)](m5-ultra-pixal3d-nov13.md): multi-view crash on MPS fixed (118.5 s); single view 172.7 → 72.1 s and 299.3 → 118.1 s with stock bytes; MPS `bincount` fix and exact Metal bake kernels.

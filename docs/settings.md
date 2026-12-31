@@ -1,4 +1,11 @@
-# Environment variables
+# Settings
+
+**ComfyUI → Settings → Apple Silicon → Attention → INT8 Metal Dense Attention**
+is off by default. It applies to newly queued jobs without a restart.
+The [attention guide](int8-attention.md) describes the model controls, priority
+and arithmetic changes. Startup switches below continue to apply.
+
+## Environment variables
 
 Set startup switches before launching ComfyUI, then restart. Explicit
 per-feature overrides take precedence over the automatic native defaults.
@@ -12,11 +19,14 @@ Optional workflow approximations remain independently selectable.
 | `ASFP8_FP8_SGEMM` | implied by native | staged half×fp8 W8A16 backend |
 | `ASFP8_INT8_EXT` | implied by native | int8 W8A8 kernel + fused epilogue, validated on M5 |
 | `ASFP8_ATTN_ROUTER` | implied by native | per-call attention routing (flash41 / bmm / sub-quad) |
-| `ASFP8_ATTN_BACKEND` | `pytorch` on stable 2.14.x + M5 family (base/Pro/Max/Ultra) with native enabled; otherwise unset | selects native PyTorch MPS attention independently of custom query-cache validation; an explicitly empty value retains the earlier router; explicit backend settings win. Max default selection has unit-test coverage, not a new workflow timing claim. |
-| `ASFP8_MPP_QCACHE` | on | exact query-load hoisting under the PyTorch attention route; guarded to pinned validated M5 Ultra / 2.14.0 and 2.14.1 builds, headers and shapes; H3 supports up to 65,536 tokens, other families up to 32,768; `0` restores the unmodified PyTorch kernel |
-| `ASFP8_H3_LONG_ATTN` | on | exact long-H3 attention scheduling on validated M5 Ultra / PyTorch 2.14.1 and 2.15.0, 8,192–65,536 tokens (30,001 and up before December 4); changes dispatch order and one scheduling barrier, retaining arithmetic and output bytes; `0` restores the preceding query-cache schedule. See [long-clip measurements](../benchmarks/m5-ultra-h3-long-exact.md) |
+| `ASFP8_SUBQUAD_GUARD` | 1 when the router is installed | Limit the query rows in each MPS subquadratic tile to keep the batched score tensor below 2³² elements. Keeps every key. Set to 0 only for diagnosis. |
+| `ASFP8_ATTN_BACKEND` | `pytorch` on stable 2.14.x or 2.15.x + M5 family (base/Pro/Max/Ultra) with native enabled; otherwise unset | selects native PyTorch MPS attention independently of custom query-cache validation; an explicitly empty value retains the earlier router; explicit backend settings win. Max default selection has unit-test coverage, not a new workflow timing claim. |
+| `ASFP8_MPP_QCACHE` | on | Reuse queries within a PyTorch attention call on supported MPS devices. H3 supports up to [131,072 packed tokens](../benchmarks/m5-ultra-h3-131k.md) on the validated 2.14.0, 2.14.1 and 2.15.0 builds. Other models retain their own limits. Set to `0` to use the native PyTorch kernel. |
+| `ASFP8_H3_LONG_ATTN` | on | Use the long H3 schedule for 8,192–131,072 query rows on validated PyTorch 2.14.1 and 2.15.0 builds. Set to `0` to keep query caching with the original schedule. See [scheduling details](../benchmarks/m5-ultra-h3-long-exact.md). |
+| `ASFP8_H3_PREFIX_QCACHE` | on | Allow exact query caching for explicitly protected H3 rows with 2,048 or more queries and up to 131,072 keys on validated builds of 2.14.1 and 2.15.0 with MPS fast math off. Set to `0` to disable this rectangular path. |
 | `ASFP8_ATTN_NA` | 1 | production independent-simdgroup flash41 kernel; `0` restores the older cooperative kernel |
 | `ASFP8_DIT_EXT` | implied by native | DiT block-fusion kernels (all families) |
+| `ASFP8_LANCZOS` | `auto` | On the checked PyTorch Lanczos path, keep fully opaque alpha at 1 for LA and RGBA images. `native` leaves the core unchanged. `pillow` restores v0.49.1 resizing for all supported images and masks in the current process. Restart after changing this setting. [Details](numerics.md#lanczos-resizing) |
 | `ASFP8_INT8_EMBEDDING` | on | preserve already-dequantized INT8 embedding weights across CPU/MPS casts; compatibility repair independent of native kernels |
 | `ASFP8_QWEN_VISION_SAFE` | 1 | bound oversized Qwen3-VL / Qwen3.5 vision basic-attention calls on MPS using query chunks; retains all pixels/keys and precision, but floating-point bytes can differ; small inputs and explicitly selected non-basic backends stay unchanged; `0` restores the unsafe original allocation behavior |
 | `ASFP8_QWEN_VISION_MEMORY_MB` | 512 | scratch-memory planning budget for the vision safeguard, clamped to 64–1024 MiB and reduced under memory pressure; not a cap on total model/process memory |
@@ -32,8 +42,8 @@ Optional workflow approximations remain independently selectable.
 | `ASFP8_TEXTGEN_DIRECT_ROWS` | auto | steps with 2 to 8 rows (multi-token prediction). `auto` multiplies by a converted copy when one fits in free memory, which is faster, and reads the quantized weights when it does not; `1` never makes the copy (Qwen3.8-27B: 38 instead of 91 GiB, 6–8% slower); `0` always converts |
 | `ASFP8_TEXTGEN_TRIM` | auto | return PyTorch's idle Metal buffers to macOS after the conversions and after generation. `auto` does it only when available memory is under max(16 GiB, 15% of RAM); `1` always; `0` never |
 | `ASFP8_OVERRIDE_DENSE` | 1 | when a node installs an attention override (ComfyUI's `BlockSparseAttention`, for example) and that override declines a call, give it this pack's dense attention as the fallback in place of ComfyUI's startup default; on a Mac the sparse kernels are CUDA-only, so every call is declined. `0` restores the stock fallback |
-| `ASFP8_QWEN35_DECODE` | 1 | run Qwen3.5's gated-delta decode step (MOSS, H3 Image and Flux.3 prompt enhancers) on the live token slots only, in place of Kitchen's PyTorch stand-in that replays all eight; same operations and operand shapes, byte-identical state and output; `0` restores the stand-in |
-| `ASFP8_QWEN35_DECODE_KERNEL` | 1 | run that decode step as two Metal kernels per layer (conv step; gates, replay, delta rule, RMS norm and gate). They reproduce MPS's accumulation orders and math functions bit for bit and are kept only if a 20-step self-test against the PyTorch path matches on this machine; `0` keeps the PyTorch live-slot path |
+| `ASFP8_QWEN35_DECODE` | 1 | run Qwen3.5's gated-delta decode step (MOSS, H3 Image and Flux.3 prompt enhancers) on the live token slots only, with byte-identical state and output across the tested 8-slot and 16-slot buffers. `0` restores the stand-in |
+| `ASFP8_QWEN35_DECODE_KERNEL` | 1 | use Metal for the convolution and delta update. For 9–16 rows PyTorch reduces Q and K separately and finishes the RMS norm and gate. The kernels must match the PyTorch path on this machine in a 20-step self-test including a full-width call. `0` keeps the PyTorch live-slot path |
 | `ASFP8_QWEN35_DECODE_CHECK` | 0 | `1` compares the host control vector with the device copy on every decode call and raises on a difference; slow, for validation |
 | `ASFP8_DELTA_RULE` | 1 | run the two loops of Qwen3.5's chunked gated-delta rule (prompt processing of every Qwen3.5 encoder, the ACE Music Flash DiT and text towers) as one Metal kernel each, 3× faster per layer with the same bytes; sequences under four 64-token chunks keep PyTorch's loops; `0` restores them everywhere |
 | `ASFP8_ACE_FAST` | 1 | ACE Music Flash: give "Generate Music" the prepared-weight scope that text generation has, run each token as fused kernels, and fuse the audio decoder's activation; `0` disables all three |
@@ -42,7 +52,7 @@ Optional workflow approximations remain independently selectable.
 | `ASFP8_DISABLE_MLX_TEXTGEN` | 0 | `1` uses native PyTorch for text-only generation instead of the existing optional MLX route; image-containing requests already use PyTorch |
 | `ASFP8_QWEN21_FAST` | on (under DIT_EXT) | exact Qwen-Image 2.1 fusions on the pinned validated M5 Ultra / PyTorch 2.14.0 and 2.14.1 builds; `0` retains the encoder fix and generic native paths |
 | `ASFP8_H3_HYBRID_DENSE` | `v3` | kernel for SOL Metal hybrid's protected layers: `v3` (Dense Metal) or `v1` (the original dense INT8 kernel, byte-identical to earlier hybrid output). Changes output, not speed. |
-| `ASFP8_INT8_ATTN_MIN_TOKENS` | 8192 | smallest key count that the opt-in **dense_metal** / **dense_metal_v2** attention backends quantize; shorter calls keep the selected exact route. Clamped to at least 1024. Has no effect unless that backend or an H3 Dense INT8 v2 preset is selected |
+| `ASFP8_INT8_ATTN_MIN_TOKENS` | 4096 or 8192 | Minimum query and key count for automatic INT8. Defaults to 4096 for head widths 128 and 256, 5632 for MOSS tile32, and 8192 for width 64. The explicit `dense_metal` and `dense_metal_v2` backends check keys only and default to 8192. An override applies to all these cutoffs with a floor of 1024. |
 | `ASFP8_SOL_LAYOUT` | `head_major` | optional SOL physical layout; `legacy` selects the prior wrapper/shaders for diagnosis. New layout preserves prior SOL output bytes, not exact-native attention bytes; restart after changing it |
 | `ASFP8_YUE2_FAST` | on | exact phase-local cast-weight reuse, guarded vocabulary projection and single-token BF16 RoPE for the MPS YuE2 encoder; scoped acoustic attention under the existing PyTorch query-cache route; `0` restores the preceding YuE2 paths |
 | `ASFP8_YUE2_WEIGHT_CACHE` / `ASFP8_YUE2_VOCAB_HEAD` / `ASFP8_YUE2_ATTN` / `ASFP8_YUE2_ROPE` | on | independent YuE2 switches; exact against the existing GPU stack |

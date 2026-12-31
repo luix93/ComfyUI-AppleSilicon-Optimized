@@ -1,0 +1,5 @@
+# Backend compatibility and the package manifest depend on the exact bytes.
+* -text
+# Recorded CSV exports use CRLF. Diffs in this directory preserve patch context.
+*.csv whitespace=cr-at-eol
+*.patch -whitespace

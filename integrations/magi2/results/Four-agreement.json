@@ -1,0 +1,319 @@
+{
+  "origin": "Original 12.5 fps ComfyUI exports, before RIFE",
+  "seed": 370,
+  "rawSha256": {
+    "bf16": "bc67206792730735aee8ae728fb77a88f0847c6cdc31861ad93ef9434aa76836",
+    "dense": "0e727c8752ed1329d6cafa6607f35e68eb70b679841737a64c14643798ee150a",
+    "spatial50": "c7f9b430ebf55d7898fd9746e7e9acc6606f08fa5eb5f6f83e7a351f186be06b",
+    "fast": "3b30060cee02c5665f56ffd01a765abcca355f30adaa4e22a32a8e3a231c449b"
+  },
+  "actionFrameCounts": {
+    "bf16": 121,
+    "dense": 121,
+    "spatial50": 121,
+    "fast": 121
+  },
+  "commonFrames": 121,
+  "commonEndExclusive_s": 9.68,
+  "analysis": "Frames are paired at identical presentation timestamps. Numeric luma codes are compared in the decoded 8-bit YUV420p domain. FFmpeg SSIM is averaged across frames. No alignment, motion compensation or color correction. A smaller difference means closer reproduction of the reference. It does not imply a better-looking or more accurate clip.",
+  "results": {
+    "bf16__dense": {
+      "action": {
+        "count": 121,
+        "start_s": 0.0,
+        "until_s": 9.68,
+        "meanAbsY": 7.60405,
+        "meanSSIM_Y": 0.861998,
+        "meanSSIM_YUV": 0.893285,
+        "maxMeanAbsTime_s": 8.72
+      },
+      "charge": {
+        "count": 38,
+        "start_s": 0.0,
+        "until_s": 3.04,
+        "meanAbsY": 7.14942,
+        "meanSSIM_Y": 0.85392,
+        "meanSSIM_YUV": 0.889365,
+        "maxMeanAbsTime_s": 2.72
+      },
+      "sweep": {
+        "count": 37,
+        "start_s": 3.04,
+        "until_s": 6.0,
+        "meanAbsY": 5.99876,
+        "meanSSIM_Y": 0.880057,
+        "meanSSIM_YUV": 0.910115,
+        "maxMeanAbsTime_s": 4.16
+      },
+      "beamAndAxe": {
+        "count": 46,
+        "start_s": 6.0,
+        "until_s": 9.68,
+        "meanAbsY": 9.27083,
+        "meanSSIM_Y": 0.854146,
+        "meanSSIM_YUV": 0.882985,
+        "maxMeanAbsTime_s": 8.72
+      },
+      "whole_clip": {
+        "count": 125,
+        "start_s": 0.0,
+        "until_s": 10.0,
+        "meanAbsY": 7.3611,
+        "meanSSIM_Y": 0.86641,
+        "meanSSIM_YUV": 0.896696,
+        "maxMeanAbsTime_s": 8.72
+      }
+    },
+    "bf16__spatial50": {
+      "action": {
+        "count": 121,
+        "start_s": 0.0,
+        "until_s": 9.68,
+        "meanAbsY": 9.1698,
+        "meanSSIM_Y": 0.830844,
+        "meanSSIM_YUV": 0.87007,
+        "maxMeanAbsTime_s": 1.6
+      },
+      "charge": {
+        "count": 38,
+        "start_s": 0.0,
+        "until_s": 3.04,
+        "meanAbsY": 11.30369,
+        "meanSSIM_Y": 0.783105,
+        "meanSSIM_YUV": 0.835839,
+        "maxMeanAbsTime_s": 1.6
+      },
+      "sweep": {
+        "count": 37,
+        "start_s": 3.04,
+        "until_s": 6.0,
+        "meanAbsY": 8.49821,
+        "meanSSIM_Y": 0.842751,
+        "meanSSIM_YUV": 0.881624,
+        "maxMeanAbsTime_s": 5.28
+      },
+      "beamAndAxe": {
+        "count": 46,
+        "start_s": 6.0,
+        "until_s": 9.68,
+        "meanAbsY": 7.94721,
+        "meanSSIM_Y": 0.860704,
+        "meanSSIM_YUV": 0.889055,
+        "maxMeanAbsTime_s": 9.6
+      },
+      "whole_clip": {
+        "count": 125,
+        "start_s": 0.0,
+        "until_s": 10.0,
+        "meanAbsY": 8.8776,
+        "meanSSIM_Y": 0.836249,
+        "meanSSIM_YUV": 0.874222,
+        "maxMeanAbsTime_s": 1.6
+      }
+    },
+    "bf16__fast": {
+      "action": {
+        "count": 121,
+        "start_s": 0.0,
+        "until_s": 9.68,
+        "meanAbsY": 20.36127,
+        "meanSSIM_Y": 0.723324,
+        "meanSSIM_YUV": 0.787438,
+        "maxMeanAbsTime_s": 9.2
+      },
+      "charge": {
+        "count": 38,
+        "start_s": 0.0,
+        "until_s": 3.04,
+        "meanAbsY": 18.43556,
+        "meanSSIM_Y": 0.695121,
+        "meanSSIM_YUV": 0.771709,
+        "maxMeanAbsTime_s": 2.4
+      },
+      "sweep": {
+        "count": 37,
+        "start_s": 3.04,
+        "until_s": 6.0,
+        "meanAbsY": 14.13783,
+        "meanSSIM_Y": 0.771747,
+        "meanSSIM_YUV": 0.828768,
+        "maxMeanAbsTime_s": 5.28
+      },
+      "beamAndAxe": {
+        "count": 46,
+        "start_s": 6.0,
+        "until_s": 9.68,
+        "meanAbsY": 26.95789,
+        "meanSSIM_Y": 0.707674,
+        "meanSSIM_YUV": 0.767189,
+        "maxMeanAbsTime_s": 9.2
+      },
+      "whole_clip": {
+        "count": 125,
+        "start_s": 0.0,
+        "until_s": 10.0,
+        "meanAbsY": 19.71369,
+        "meanSSIM_Y": 0.732156,
+        "meanSSIM_YUV": 0.794223,
+        "maxMeanAbsTime_s": 9.2
+      }
+    },
+    "dense__spatial50": {
+      "action": {
+        "count": 121,
+        "start_s": 0.0,
+        "until_s": 9.68,
+        "meanAbsY": 9.99281,
+        "meanSSIM_Y": 0.82366,
+        "meanSSIM_YUV": 0.863946,
+        "maxMeanAbsTime_s": 8.72
+      },
+      "charge": {
+        "count": 38,
+        "start_s": 0.0,
+        "until_s": 3.04,
+        "meanAbsY": 11.42748,
+        "meanSSIM_Y": 0.784171,
+        "meanSSIM_YUV": 0.836735,
+        "maxMeanAbsTime_s": 1.6
+      },
+      "sweep": {
+        "count": 37,
+        "start_s": 3.04,
+        "until_s": 6.0,
+        "meanAbsY": 8.24971,
+        "meanSSIM_Y": 0.845756,
+        "meanSSIM_YUV": 0.883982,
+        "maxMeanAbsTime_s": 5.28
+      },
+      "beamAndAxe": {
+        "count": 46,
+        "start_s": 6.0,
+        "until_s": 9.68,
+        "meanAbsY": 10.20971,
+        "meanSSIM_Y": 0.838509,
+        "meanSSIM_YUV": 0.870308,
+        "maxMeanAbsTime_s": 8.72
+      },
+      "whole_clip": {
+        "count": 125,
+        "start_s": 0.0,
+        "until_s": 10.0,
+        "meanAbsY": 9.67416,
+        "meanSSIM_Y": 0.829296,
+        "meanSSIM_YUV": 0.868294,
+        "maxMeanAbsTime_s": 8.72
+      }
+    },
+    "dense__fast": {
+      "action": {
+        "count": 121,
+        "start_s": 0.0,
+        "until_s": 9.68,
+        "meanAbsY": 20.59495,
+        "meanSSIM_Y": 0.722546,
+        "meanSSIM_YUV": 0.787284,
+        "maxMeanAbsTime_s": 9.2
+      },
+      "charge": {
+        "count": 38,
+        "start_s": 0.0,
+        "until_s": 3.04,
+        "meanAbsY": 19.06413,
+        "meanSSIM_Y": 0.689561,
+        "meanSSIM_YUV": 0.767542,
+        "maxMeanAbsTime_s": 2.4
+      },
+      "sweep": {
+        "count": 37,
+        "start_s": 3.04,
+        "until_s": 6.0,
+        "meanAbsY": 14.25655,
+        "meanSSIM_Y": 0.769625,
+        "meanSSIM_YUV": 0.827301,
+        "maxMeanAbsTime_s": 5.28
+      },
+      "beamAndAxe": {
+        "count": 46,
+        "start_s": 6.0,
+        "until_s": 9.68,
+        "meanAbsY": 26.95783,
+        "meanSSIM_Y": 0.711926,
+        "meanSSIM_YUV": 0.771406,
+        "maxMeanAbsTime_s": 9.2
+      },
+      "whole_clip": {
+        "count": 125,
+        "start_s": 0.0,
+        "until_s": 10.0,
+        "meanAbsY": 19.93977,
+        "meanSSIM_Y": 0.731402,
+        "meanSSIM_YUV": 0.794074,
+        "maxMeanAbsTime_s": 9.2
+      }
+    },
+    "fast__spatial50": {
+      "action": {
+        "count": 121,
+        "start_s": 0.0,
+        "until_s": 9.68,
+        "meanAbsY": 18.03341,
+        "meanSSIM_Y": 0.745285,
+        "meanSSIM_YUV": 0.803565,
+        "maxMeanAbsTime_s": 9.2
+      },
+      "charge": {
+        "count": 38,
+        "start_s": 0.0,
+        "until_s": 3.04,
+        "meanAbsY": 15.70897,
+        "meanSSIM_Y": 0.724556,
+        "meanSSIM_YUV": 0.793705,
+        "maxMeanAbsTime_s": 2.4
+      },
+      "sweep": {
+        "count": 37,
+        "start_s": 3.04,
+        "until_s": 6.0,
+        "meanAbsY": 11.89432,
+        "meanSSIM_Y": 0.794021,
+        "meanSSIM_YUV": 0.844611,
+        "maxMeanAbsTime_s": 5.92
+      },
+      "beamAndAxe": {
+        "count": 46,
+        "start_s": 6.0,
+        "until_s": 9.68,
+        "meanAbsY": 24.89158,
+        "meanSSIM_Y": 0.723208,
+        "meanSSIM_YUV": 0.778695,
+        "maxMeanAbsTime_s": 9.2
+      },
+      "whole_clip": {
+        "count": 125,
+        "start_s": 0.0,
+        "until_s": 10.0,
+        "meanAbsY": 17.4593,
+        "meanSSIM_Y": 0.753415,
+        "meanSSIM_YUV": 0.809836,
+        "maxMeanAbsTime_s": 9.2
+      }
+    }
+  },
+  "spatial50_vs_spatial12_5_for_each_reference": {
+    "bf16": {
+      "closerByMAE": 121,
+      "closerBySSIM_Y": 121,
+      "count": 121,
+      "meanAbsYReductionPercent": 54.965,
+      "ssim_Y_delta": 0.10752
+    },
+    "dense": {
+      "closerByMAE": 121,
+      "closerBySSIM_Y": 121,
+      "count": 121,
+      "meanAbsYReductionPercent": 51.479,
+      "ssim_Y_delta": 0.101114
+    }
+  }
+}

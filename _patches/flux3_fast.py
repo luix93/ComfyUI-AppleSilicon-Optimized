@@ -343,7 +343,8 @@ def install():
         # 0.2.43 adds vsa2/spark attention, LoRA adapter ops and the tilelang backend, and raises
         # the gated-delta slot count to 16; the eager RoPE and activation sources are unchanged.
         # 0.2.44 adds Turing CUDA kernels and HIP priorities; eager sources unchanged.
-        if version('comfy-kitchen') not in ('0.2.37', '0.2.38', '0.2.39', '0.2.40', '0.2.41', '0.2.42', '0.2.43', '0.2.44'):
+        # 0.2.45 changes GQA decode and CUDA/HIP backends. Eager RoPE and SwiGLU are unchanged.
+        if version('comfy-kitchen') not in ('0.2.37', '0.2.38', '0.2.39', '0.2.40', '0.2.41', '0.2.42', '0.2.43', '0.2.44', '0.2.45'):
             route_status.stand_down('Flux.3 fast route', f"Comfy Kitchen {version('comfy-kitchen')} is not a checked version")
             return
     except (ImportError, ModuleNotFoundError):

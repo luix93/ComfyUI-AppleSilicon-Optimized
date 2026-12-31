@@ -1,0 +1,50 @@
+{
+  "arch_config": {
+    "num_layers": 40,
+    "hidden_size": 6144,
+    "head_dim": 128,
+    "num_heads_q": 64,
+    "num_heads_kv": 8,
+    "video_in_channels": 48,
+    "audio_in_channels": 64,
+    "text_in_channels": 5120,
+    "intermediate_size": 16384,
+    "mm_layers": [0, 1, 38, 39],
+    "use_multimodal_rope": true,
+    "mhc_config": {
+      "num_stream": 4
+    },
+    "moe_config": {
+      "num_experts": 256,
+      "top_k": 8,
+      "route_scale": 5.16,
+      "num_heads": 16,
+      "moe_layers": [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37],
+      "expert_intermediate_size": 2048,
+      "shared_expert_intermediate_size": 2048,
+      "modality_specific_expert_intermediate_size": 2048,
+      "split_merge_intermediate_size": 8192
+    }
+  },
+  "evaluation_config": {
+    "vae_stride": [4, 16, 16],
+    "z_dim": 48,
+    "num_inference_steps": 16,
+    "shift": 7.0,
+    "audio_shift": 3.0,
+    "data_proxy_config": {
+      "time_channel_dim": 64,
+      "audio_latent_fps": 43.066,
+      "time_pos_fps": 5.0
+    },
+    "seed": 42,
+    "video_decoder": "turbo",
+    "offload_text_encoder": true,
+    "model_path": "${MAGI2_CKPT_ROOT}/base",
+    "vae_model_path": "${MAGI2_CKPT_ROOT}/vae/Wan2.2_VAE.pth",
+    "turbo_vae_model_path": "${MAGI2_CKPT_ROOT}/turbo_vae",
+    "audio_vae_model_path": "${MAGI2_CKPT_ROOT}/ear_vae",
+    "audio_latent_stats_path": "${MAGI2_CKPT_ROOT}/base/audio_latent_stats.safetensors",
+    "txt_model_path": "${MAGI2_CKPT_ROOT}/text_encoder"
+  }
+}

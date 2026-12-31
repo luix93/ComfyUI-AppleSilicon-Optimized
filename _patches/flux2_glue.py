@@ -9,6 +9,7 @@ import torch
 import torch.nn.functional as F
 
 from . import torch_mpp_qcache
+from ._common import inference_only
 
 _installed = False
 _library = _table = None
@@ -44,7 +45,7 @@ kernel void merge(device const bfloat* x, device const bfloat* attn,
 
 
 def _enabled(part):
-    return (_installed and not _dead and not torch.is_grad_enabled()
+    return (_installed and not _dead and inference_only()
             and os.environ.get('ASFP8_FLUX2_GLUE', '1') == '1'
             and os.environ.get('ASFP8_FLUX2_' + part, '1') == '1')
 

@@ -1,0 +1,58 @@
+{
+  "reference": "warriorNative896",
+  "candidate": "Control896",
+  "reference_container_sha256": "0f757ff13bcda20b57b85359c4080d419d5d58a5a3812117b8d2c73783163085",
+  "candidate_container_sha256": "1982ecfd2ee2e0c28f8aa9c41cb937ba4299b32672a869c425922268c641f039",
+  "matched_settings": true,
+  "changed_container_tags": [
+    "prompt",
+    "workflow"
+  ],
+  "container_duration_us": [
+    5200000,
+    5200000
+  ],
+  "video": {
+    "same_clock_and_packet_sizes": true,
+    "same_packets": true,
+    "same_codec_setup": true,
+    "reference": {
+      "codec": "h264",
+      "sha256": "5d6f13b634f00aadbc90f8edf7440d818f3438c1b3080ce5768ab920bb56b2ae",
+      "extradata": "b12495be7449826583febc85189bd5db7882df6f1319cac702b4b936d40dfe78",
+      "count": 65
+    },
+    "candidate": {
+      "codec": "h264",
+      "sha256": "5d6f13b634f00aadbc90f8edf7440d818f3438c1b3080ce5768ab920bb56b2ae",
+      "extradata": "b12495be7449826583febc85189bd5db7882df6f1319cac702b4b936d40dfe78",
+      "count": 65
+    },
+    "frames": 65,
+    "changed_frames": 0,
+    "same_times": true,
+    "yuv_samples": 44728320,
+    "changed_yuv": 0
+  },
+  "audio": {
+    "same_clock_and_packet_sizes": true,
+    "same_packets": true,
+    "same_codec_setup": true,
+    "reference": {
+      "codec": "aac",
+      "sha256": "64f73cc81d71a3099b84cd57c1f32cf6b978ab0423fc62b3b82c2efba22e416c",
+      "extradata": "03823224971f2d9dbb76d83a08f766351447f08b3739cd2fc36182f306ae3e02",
+      "count": 225
+    },
+    "candidate": {
+      "codec": "aac",
+      "sha256": "64f73cc81d71a3099b84cd57c1f32cf6b978ab0423fc62b3b82c2efba22e416c",
+      "extradata": "03823224971f2d9dbb76d83a08f766351447f08b3739cd2fc36182f306ae3e02",
+      "count": 225
+    },
+    "same_times": true,
+    "pcm_values": 458752,
+    "changed_pcm": 0
+  },
+  "match": true
+}

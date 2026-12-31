@@ -1,0 +1,427 @@
+{
+  "metadata": {
+    "device": "Apple M5 Ultra",
+    "os": "27.0.1",
+    "torch": "2.15.0",
+    "rev": "d0f2af8b66b20da4baa50644c0cd3f887a2eae2e"
+  },
+  "args": {
+    "name": "queue-replay"
+  },
+  "summary": {
+    "eligible": 36,
+    "words": 30341529600,
+    "wins": 21,
+    "ref_ms": 29274.647208396345,
+    "trial_ms": 28699.177289381623,
+    "saved_pct": 1.965762097552004,
+    "median_pct": 0.8735990691481621,
+    "by_order": [
+      7.650424915001498,
+      -2.8915085716605615
+    ]
+  },
+  "results": [
+    {
+      "index": 0,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 1990.4043329879642,
+      "trial_ms": 529.212208930403,
+      "first": 0,
+      "active": false,
+      "gain_pct": 73.41182391137795
+    },
+    {
+      "index": 1,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 675.8057088591158,
+      "trial_ms": 820.894333999604,
+      "first": 1,
+      "active": false,
+      "gain_pct": -21.46898483373636
+    },
+    {
+      "index": 2,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 879.7349999658763,
+      "trial_ms": 849.8493328224868,
+      "first": 0,
+      "active": true,
+      "gain_pct": 3.3971215359794527
+    },
+    {
+      "index": 3,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 852.4920409545302,
+      "trial_ms": 885.7105828355998,
+      "first": 1,
+      "active": true,
+      "gain_pct": -3.8966395327133974
+    },
+    {
+      "index": 4,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 859.0878748800606,
+      "trial_ms": 830.8604159392416,
+      "first": 0,
+      "active": true,
+      "gain_pct": 3.2857475662498192
+    },
+    {
+      "index": 5,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 844.4535420276225,
+      "trial_ms": 836.9844171684235,
+      "first": 1,
+      "active": true,
+      "gain_pct": 0.8844920990283001
+    },
+    {
+      "index": 6,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 818.6429168563336,
+      "trial_ms": 841.8341251090169,
+      "first": 0,
+      "active": true,
+      "gain_pct": -2.8328844939793374
+    },
+    {
+      "index": 7,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 830.9063748456538,
+      "trial_ms": 826.6328750178218,
+      "first": 1,
+      "active": true,
+      "gain_pct": 0.514317853034385
+    },
+    {
+      "index": 8,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 827.6297920383513,
+      "trial_ms": 807.0902498438954,
+      "first": 0,
+      "active": true,
+      "gain_pct": 2.4817306472099676
+    },
+    {
+      "index": 9,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 799.2275829892606,
+      "trial_ms": 798.4664589166641,
+      "first": 1,
+      "active": true,
+      "gain_pct": 0.09523245803775282
+    },
+    {
+      "index": 10,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 801.0259158909321,
+      "trial_ms": 794.115416938439,
+      "first": 0,
+      "active": true,
+      "gain_pct": 0.8627060392680241
+    },
+    {
+      "index": 11,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 801.5049160458148,
+      "trial_ms": 791.522208135575,
+      "first": 1,
+      "active": true,
+      "gain_pct": 1.2454955310179372
+    },
+    {
+      "index": 12,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 803.8695841096342,
+      "trial_ms": 787.3221670743078,
+      "first": 0,
+      "active": true,
+      "gain_pct": 2.0584703492239065
+    },
+    {
+      "index": 13,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 786.8041668552905,
+      "trial_ms": 793.6259170528501,
+      "first": 1,
+      "active": true,
+      "gain_pct": -0.8670200902500147
+    },
+    {
+      "index": 14,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 840.3405409771949,
+      "trial_ms": 740.6199160031974,
+      "first": 0,
+      "active": true,
+      "gain_pct": 11.866692145786129
+    },
+    {
+      "index": 15,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 780.4734171368182,
+      "trial_ms": 789.7140409331769,
+      "first": 1,
+      "active": true,
+      "gain_pct": -1.1839767496833131
+    },
+    {
+      "index": 16,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 830.8584580663592,
+      "trial_ms": 755.7644171174616,
+      "first": 0,
+      "active": true,
+      "gain_pct": 9.038126797633195
+    },
+    {
+      "index": 17,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 759.4029160682112,
+      "trial_ms": 788.4631662163883,
+      "first": 1,
+      "active": true,
+      "gain_pct": -3.826723539413801
+    },
+    {
+      "index": 18,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 831.4660841133446,
+      "trial_ms": 757.1929998230189,
+      "first": 0,
+      "active": true,
+      "gain_pct": 8.932785799619081
+    },
+    {
+      "index": 19,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 767.2675000503659,
+      "trial_ms": 782.6646659523249,
+      "first": 1,
+      "active": true,
+      "gain_pct": -2.006753303241471
+    },
+    {
+      "index": 20,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 815.0312500074506,
+      "trial_ms": 756.4863748848438,
+      "first": 0,
+      "active": true,
+      "gain_pct": 7.183144833044319
+    },
+    {
+      "index": 21,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 772.154666017741,
+      "trial_ms": 788.3621251676232,
+      "first": 1,
+      "active": true,
+      "gain_pct": -2.098991285446661
+    },
+    {
+      "index": 22,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 835.7392081525177,
+      "trial_ms": 758.1145840231329,
+      "first": 0,
+      "active": true,
+      "gain_pct": 9.288139574183852
+    },
+    {
+      "index": 23,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 777.2821250837296,
+      "trial_ms": 787.248166045174,
+      "first": 1,
+      "active": true,
+      "gain_pct": -1.2821652061496769
+    },
+    {
+      "index": 24,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 851.421375060454,
+      "trial_ms": 758.3141250070184,
+      "first": 0,
+      "active": true,
+      "gain_pct": 10.935507702848613
+    },
+    {
+      "index": 25,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 762.3233750928193,
+      "trial_ms": 793.6693329829723,
+      "first": 1,
+      "active": true,
+      "gain_pct": -4.111897773872708
+    },
+    {
+      "index": 26,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 830.2246669773012,
+      "trial_ms": 758.697499986738,
+      "first": 0,
+      "active": true,
+      "gain_pct": 8.615398919786477
+    },
+    {
+      "index": 27,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 773.744500009343,
+      "trial_ms": 805.9033330064267,
+      "first": 1,
+      "active": true,
+      "gain_pct": -4.156259979449972
+    },
+    {
+      "index": 28,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 834.7867080010474,
+      "trial_ms": 766.7268340010196,
+      "first": 0,
+      "active": true,
+      "gain_pct": 8.152965703419223
+    },
+    {
+      "index": 29,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 767.4382501281798,
+      "trial_ms": 802.6577080599964,
+      "first": 1,
+      "active": true,
+      "gain_pct": -4.589223683590715
+    },
+    {
+      "index": 30,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 841.2664169445634,
+      "trial_ms": 766.188875073567,
+      "first": 0,
+      "active": true,
+      "gain_pct": 8.924347906775376
+    },
+    {
+      "index": 31,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 775.3529590554535,
+      "trial_ms": 812.3014159500599,
+      "first": 1,
+      "active": true,
+      "gain_pct": -4.765372526548095
+    },
+    {
+      "index": 32,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 846.3024168740958,
+      "trial_ms": 791.7047920636833,
+      "first": 0,
+      "active": true,
+      "gain_pct": 6.451313823736249
+    },
+    {
+      "index": 33,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 797.6732919923961,
+      "trial_ms": 844.4650419987738,
+      "first": 1,
+      "active": true,
+      "gain_pct": -5.8660294228358945
+    },
+    {
+      "index": 34,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 840.1867910288274,
+      "trial_ms": 785.085708135739,
+      "first": 0,
+      "active": true,
+      "gain_pct": 6.558194377897319
+    },
+    {
+      "index": 35,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 790.9752500709146,
+      "trial_ms": 857.0687498431653,
+      "first": 1,
+      "active": true,
+      "gain_pct": -8.355950425291446
+    },
+    {
+      "index": 36,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 851.5907500404865,
+      "trial_ms": 782.461125170812,
+      "first": 0,
+      "active": true,
+      "gain_pct": 8.117704996958675
+    },
+    {
+      "index": 37,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 795.9645839873701,
+      "trial_ms": 825.2881250809878,
+      "first": 1,
+      "active": true,
+      "gain_pct": -3.6840258578744622
+    },
+    {
+      "index": 38,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 662.6202089246362,
+      "trial_ms": 596.327958162874,
+      "first": 0,
+      "active": false,
+      "gain_pct": 10.004562171345132
+    },
+    {
+      "index": 39,
+      "words": 758538240,
+      "diff": 0,
+      "ref_ms": 574.1514579858631,
+      "trial_ms": 710.796375060454,
+      "first": 1,
+      "active": false,
+      "gain_pct": -23.7994548605597
+    }
+  ],
+  "matched_step": true
+}

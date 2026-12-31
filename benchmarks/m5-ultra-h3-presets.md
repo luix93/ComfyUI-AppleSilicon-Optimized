@@ -16,7 +16,7 @@ The new default is MotionCache balanced alone, with tokens/sparse off.
 ![Compact node, Nodes 2.0](artifacts/h3-presets-ui.png)
 
 [Complete recipe values](../docs/h3-acceleration.md#simple-node) ·
-[Single-node template](../workflows/h3_acceleration_simple.json).
+[Single-node template](../workflows/advanced/h3_acceleration_simple.json).
 
 ## Reproduced faults and corrections
 

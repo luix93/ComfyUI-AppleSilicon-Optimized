@@ -1,0 +1,3395 @@
+diff --git a/backend/apple_memory.py b/backend/apple_memory.py
+new file mode 100644
+index 0000000..ed2ac76
+--- /dev/null
++++ b/backend/apple_memory.py
+@@ -0,0 +1,42 @@
++"""Measure macOS memory pressure including anonymous Metal pages."""
++
++import ctypes as c
++import os
++import sys
++from functools import lru_cache
++
++
++@lru_cache(maxsize=1)
++def _host():
++    lib = c.CDLL(None)
++    return lib, lib.mach_host_self(), os.sysconf("SC_PAGE_SIZE")
++
++
++def vm_stats(*, include_files=True):
++    """Bytes of free + file-backed pages, compressor footprint, cumulative swapout bytes."""
++    if sys.platform != "darwin":
++        return None
++    try:
++        lib, host, size = _host()
++        # mach/vm_statistics.h, vm_statistics64 version 1. Later versions append fields.
++        words = (c.c_uint32 * 128)()
++        count = c.c_uint32(len(words))
++        if lib.host_statistics64(host, 4, c.byref(words), c.byref(count)) or count.value < 36:
++            return None
++        # The free count already includes speculative read-ahead pages.
++        free = max(0, words[0] - words[23]) + (words[34] if include_files else 0)
++        return free * size, words[32] * size, (words[30] + (words[31] << 32)) * size
++    except (OSError, ValueError, AttributeError):
++        return None
++
++
++def disk_read_bytes():
++    """Process-wide physical reads including mapped files, in bytes."""
++    try:
++        lib = c.CDLL("/usr/lib/libproc.dylib")
++        info = (c.c_uint64 * 20)()  # sys/resource.h, rusage_info_v2
++        if not lib.proc_pid_rusage(os.getpid(), 2, c.byref(info)):
++            return int(info[18])
++    except (OSError, AttributeError):
++        pass
++    return None
+diff --git a/backend/attention.py b/backend/attention.py
+index 45fa1d4..cb98b55 100644
+--- a/backend/attention.py
++++ b/backend/attention.py
+@@ -49,6 +49,19 @@ def _fused(q, k, v, sinks, dst, op, *, grouped, efficient=False):
+     return True
+ 
+ 
++def _mps_sdpa(q, k, v, sinks):
++    """Append a zero-value key with the learned per-head logit. Keep the mask linear in length."""
++    rows, heads, _ = q.shape
++    bias = q.new_zeros((1, heads, 1, rows + 1))
++    bias[0, :, 0, -1].copy_(sinks)
++    key = torch.nn.functional.pad(k, (0, 0, 0, 0, 0, 1))
++    value = torch.nn.functional.pad(v, (0, 0, 0, 0, 0, 1))
++    result = torch.nn.functional.scaled_dot_product_attention(
++        q.transpose(0, 1).unsqueeze(0), key.transpose(0, 1).unsqueeze(0),
++        value.transpose(0, 1).unsqueeze(0), attn_mask=bias, enable_gqa=True)
++    return result[0].transpose(0, 1)
++
++
+ def _tiled(q, k, v, sinks, dst):
+     """Exact online softmax in bounded FP32 tiles, including the sink at initialization."""
+     rows, heads, dim = q.shape
+@@ -76,13 +89,27 @@ def _tiled(q, k, v, sinks, dst):
+ 
+ 
+ @torch.no_grad()
+-def attention_with_sinks(q, k, v, sinks, valid):
++def attention_with_sinks(q, k, v, sinks, valid, *, mps_attention=None):
+     """Attend over the valid prefix of [tokens, heads, dim] and zero all padding."""
+     rows, heads, dim = q.shape
+     if (not heads or not dim or k.shape != v.shape or k.ndim != 3 or k.shape[0] != rows or k.shape[2] != dim
+             or not k.shape[1] or heads % k.shape[1] or sinks.shape != (heads,)
+             or not 0 <= valid <= rows):
+         raise ValueError("Invalid grouped-query attention shapes or valid length")
++    if valid and q.device.type == "mps" and dim == 128 and q.dtype in (torch.float16, torch.bfloat16):
++        provider = _mps_sdpa if mps_attention is None else mps_attention
++        values = provider(q[:valid], k[:valid], v[:valid], sinks.float())
++        # Dense and spatial Metal kernels own their contiguous results.
++        # Avoid an additional copy of every head in the unpadded case.
++        if (valid == rows and values.shape == q.shape and values.device == q.device
++                and values.dtype == q.dtype and values.is_contiguous()
++                and all(values.untyped_storage().data_ptr() != src.untyped_storage().data_ptr()
++                        for src in (q, k, v))):
++            return values
++        out = torch.empty_like(q, memory_format=torch.contiguous_format)
++        out[:valid].copy_(values)
++        out[valid:].zero_()
++        return out
+     out = torch.empty_like(q, memory_format=torch.contiguous_format)
+     out[valid:].zero_()
+     if not valid:
+diff --git a/backend/grouped.py b/backend/grouped.py
+index b13fc06..5c3995c 100644
+--- a/backend/grouped.py
++++ b/backend/grouped.py
+@@ -4,11 +4,14 @@ Inputs are already sorted by expert. The CUDA path uses a small table of row
+ tiles, so a busy expert never pads unrelated experts to its token count.
+ """
+ import logging
++from itertools import accumulate
+ from functools import lru_cache
+ from operator import index
+ 
+ import torch
+ 
++from . import mps
++
+ log = logging.getLogger(__name__)
+ 
+ try:
+@@ -124,6 +127,10 @@ def swiglu7(pair, *, fast=True):
+     """Apply MAGI-2's clamped SwiGLU in FP32, returning the input dtype."""
+     if pair.ndim < 1 or not pair.shape[-1] or pair.shape[-1] % 2:
+         raise ValueError("SwiGLU expects two equal projections along the last axis")
++    if fast and pair.device.type == 'mps':
++        out = mps.swiglu(pair)
++        if out is not None:
++            return out
+     if (fast and can_use_triton_swiglu(pair.device, pair.dtype) and pair.is_contiguous()
+             and 0 < pair.numel() < 2**31 and not (torch.is_grad_enabled() and pair.requires_grad)):
+         try:
+@@ -181,6 +188,7 @@ class _Groups:
+         self.rows = sum(self.counts)
+         self.bm = 32 if self.rows <= len(self.counts) * 32 else 64
+         self.table = self.stream = None
++        self.metal_offsets = None
+ 
+     def device_table(self, device):
+         # Keep the table local to this batch and stream. Portable execution
+@@ -293,7 +301,7 @@ def grouped_mm(x, w, counts, *, fast=True):
+     """Apply [E,N,K] expert weights to consecutive groups of [M,K] tokens.
+ 
+     counts is a CPU sequence of E row counts or prepare_groups output. Fast mode
+-    accelerates aligned BF16 inference on supported CUDA cards. Other devices
++    accelerates aligned BF16 inference on supported CUDA and Metal devices. Other devices
+     use one PyTorch matmul per nonempty expert.
+     """
+     if x.ndim != 2 or w.ndim != 3 or x.shape[1] != w.shape[2]:
+@@ -307,6 +315,12 @@ def grouped_mm(x, w, counts, *, fast=True):
+     if torch.is_grad_enabled() and (x.requires_grad or w.requires_grad) and counts:
+         return torch.cat([torch.nn.functional.linear(a, b) for a, b in zip(x.split(counts), w)])
+     _, n, k = w.shape
++    if (fast and x.device.type == "mps" and x.dtype == torch.bfloat16 and x.numel()
++            and n % 16 == 0 and k % 16 == 0 and hasattr(torch.nn.functional, "grouped_mm")):
++        if groups.metal_offsets is None:
++            offsets = torch.tensor(list(accumulate(counts)), device="cpu", dtype=torch.int32)
++            groups.metal_offsets = offsets.to(x.device, non_blocking=True)
++        return torch.nn.functional.grouped_mm(x, w.transpose(-2, -1), offs=groups.metal_offsets)
+     if (fast and triton is not None and x.is_cuda and x.device not in _failed_devices
+             and x.dtype == torch.bfloat16 and x.is_contiguous() and w.is_contiguous()
+             and x.numel() and n and n % 128 == 0 and k % 64 == 0
+diff --git a/backend/magi2.metal b/backend/magi2.metal
+new file mode 100644
+index 0000000..b642f6c
+--- /dev/null
++++ b/backend/magi2.metal
+@@ -0,0 +1,286 @@
++#include <metal_stdlib>
++using namespace metal;
++
++// Round FP32 to nearest even. Each thread handles four packed bytes.
++inline ushort4 to_bf16(float4 x) {
++    uint4 bits = as_type<uint4>(x);
++    return ushort4((bits + 0x7fffu + ((bits >> 16) & 1u)) >> 16);
++}
++
++kernel void magi_unpack(device const uint* packed [[buffer(0)]],
++                        device const float* scales [[buffer(1)]],
++                        device ushort4* output [[buffer(2)]],
++                        constant uint& words [[buffer(3)]],
++                        uint i [[thread_position_in_grid]]) {
++    uint q = packed[i];
++    float scale = scales[i / words];
++    int4 lo = int4(((uint4(q) >> uint4(0, 4, 8, 12)) & 15u) ^ 8u) - 8;
++    int4 hi = int4(((uint4(q) >> uint4(16, 20, 24, 28)) & 15u) ^ 8u) - 8;
++    output[2 * i]     = to_bf16(float4(lo) * scale);
++    output[2 * i + 1] = to_bf16(float4(hi) * scale);
++}
++
++// GGML K-quant layouts used by the local Qwen prompt encoder.
++inline float half_at(device const uchar *p) {
++    return float(as_type<half>(ushort(uint(p[0]) | (uint(p[1]) << 8))));
++}
++
++kernel void magi_gguf(device const uchar* packed [[buffer(0)]],
++                      device ushort* output [[buffer(1)]],
++                      constant uint& bytes [[buffer(2)]],
++                      uint i [[thread_position_in_grid]]) {
++    uint count = bytes == 34 ? 32 : 256;
++    device const uchar* p = packed + (i / count) * bytes;
++    uint j = i % count;
++    float val;
++    if (bytes == 34) { // Q8_0
++        val = half_at(p) * float(as_type<char>(p[2+j]));
++    } else if (bytes == 210) { // Q6_K
++        uint low = (p[(j / 128) * 64 + (j % 64)] >> ((j / 64 % 2) * 4)) & 15;
++        uint high = (p[128 + (j / 128) * 32 + j % 32] >> ((j / 32 % 4) * 2)) & 3;
++        float scale = half_at(p+208) * float(as_type<char>(p[192+j/16]));
++        val = float(int(low + 16 * high) - 32) * scale;
++    } else { // Q4_K or Q5_K
++        uint g = j / 32, k = g % 4;
++        uint a = p[4+k], m = p[8+k], tail = p[12+k];
++        uint sc = g < 4 ? (a & 63) : ((tail & 15) | ((a >> 6) << 4));
++        uint mn = g < 4 ? (m & 63) : ((tail >> 4) | ((m >> 6) << 4));
++        uint lo = p[bytes - 128 + (g / 2) * 32 + j % 32];
++        uint code = (lo >> (4 * (g % 2))) & 15;
++        if (bytes == 176) code |= ((p[16 + j % 32] >> g) & 1) << 4;
++        val = (half_at(p) * float(sc)) * float(code) - half_at(p+2) * float(mn);
++    }
++    output[i] = to_bf16(float4(val)).x;
++}
++
++inline float4 from_bf16(ushort4 x) {
++    return as_type<float4>(uint4(x) << 16);
++}
++
++inline float4 magi_glu(device const ushort4* pair, uint width, uint i) {
++    uint g = i + (i / width) * width;
++    float4 gate = min(from_bf16(pair[g]), 7.0f);
++    float4 up = clamp(from_bf16(pair[g+width]), -7.0f, 7.0f);
++    float4 sigmoid = 1.0f / (1.0f + precise::exp(-1.702f * gate));
++    return gate * sigmoid * (up + 1.0f);
++}
++
++kernel void magi_swiglu(device const ushort4* pair [[buffer(0)]],
++                        device ushort4* out [[buffer(1)]],
++                        constant uint& width [[buffer(2)]],
++                        uint i [[thread_position_in_grid]]) {
++    out[i] = to_bf16(magi_glu(pair, width, i));
++}
++
++// The FP32 matrix contraction is already complete. Fuse only the independent
++// branch product, addition and final cast, reusing the original stream buffer.
++kernel void magi_finish_residual(device const float4 *mix [[buffer(0)]],
++                                 device const ushort4 *branch [[buffer(1)]],
++                                 device const ushort4 *post [[buffer(2)]],
++                                 device ushort4 *dest [[buffer(3)]],
++                                 constant uint& width [[buffer(4)]],
++                                 uint i [[thread_position_in_grid]]) {
++    uint token = i / width;
++    uint start = i + 3 * token * width;
++    float4 coeff = from_bf16(post[token]);
++    float4 v = from_bf16(branch[i]);
++    for (uint j=0; j<4; ++j) {
++        uint at = start + j * width;
++        dest[at] = to_bf16(mix[at] + v * coeff[j]);
++    }
++}
++
++// Four-stream FP32 products use the pairwise order (0,2) then (1,3)
++// observed on this Metal backend. Read all four lanes before writing.
++kernel void mix_pre(device const ushort4 *streams [[buffer(0)]],
++                    device const ushort4 *coeff [[buffer(1)]], device ushort4 *out [[buffer(2)]],
++                    constant uint &width [[buffer(3)]], uint idx [[thread_position_in_grid]]) {
++#pragma clang fp reassociate(off) contract(off)
++    uint row=idx/width, start=idx+3*row*width;
++    float4 a=from_bf16(streams[start]);
++    float4 b=from_bf16(streams[start+width]);
++    float4 c=from_bf16(streams[start+2*width]);
++    float4 d=from_bf16(streams[start+3*width]);
++    float4 h=from_bf16(coeff[row]);
++    out[idx]=to_bf16(((a*h.x+c*h.z)+(b*h.y+d*h.w)));
++}
++
++kernel void mix_post(device ushort4 *streams [[buffer(0)]],
++                     device const ushort4 *branch [[buffer(1)]],
++                     device const ushort4 *post [[buffer(2)]], device const ushort4 *res [[buffer(3)]],
++                     constant uint &width [[buffer(4)]], uint idx [[thread_position_in_grid]]) {
++#pragma clang fp reassociate(off) contract(off)
++    uint row=idx/width, start=idx+3*row*width;
++    float4 a=from_bf16(streams[start]);
++    float4 b=from_bf16(streams[start+width]);
++    float4 c=from_bf16(streams[start+2*width]);
++    float4 d=from_bf16(streams[start+3*width]);
++    float4 v=from_bf16(branch[idx]), w=from_bf16(post[row]);
++    for (uint j=0;j<4;++j) {
++        float4 h=from_bf16(res[4*row+j]);
++        float4 y=((a*h.x+c*h.z)+(b*h.y+d*h.w));
++        streams[start+j*width]=to_bf16(y+v*w[j]);
++    }
++}
++
++// Each token has eight routed contributions. A thread owns four output
++// features and adds contributions in ascending expert order, without atomics.
++kernel void magi_reduce8(device const ushort4* rows [[buffer(0)]],
++                         device const int* positions [[buffer(1)]],
++                         device const float* scale [[buffer(2)]],
++                         device ushort4* result [[buffer(3)]],
++                         constant uint& width [[buffer(4)]],
++                         uint i [[thread_position_in_grid]]) {
++    uint token = i / width;
++    uint col = i % width;
++    float4 sum = 0.0f;
++    for (uint j=0; j<8; ++j) {
++        uint p = uint(positions[token * 8 + j]);
++        sum += from_bf16(rows[p * width + col]) * scale[p];
++    }
++    result[i] = to_bf16(sum);
++}
++
++// Fused Q/K normalization scale and rotary transform for identity-ordered video,
++// audio and text. PyTorch computes the reciprocal RMS in FP32 before dispatch.
++kernel void magi_qk_power(device const ushort4 *raw [[buffer(0)]],
++                          device float4 *query [[buffer(1)]], device float4 *key [[buffer(2)]],
++                          uint i [[thread_position_in_grid]]) {
++    uint row=i/(72*32);
++    uint col=i%(72*32);
++    float4 v=from_bf16(raw[row*80*32+col]);
++    if(col<64*32) query[row*64*32+col]=v*v;
++    else key[row*8*32+(col-64*32)]=v*v;
++}
++
++kernel void magi_qk_rope(device const ushort4 *raw [[buffer(0)]],
++                         device const float *norm [[buffer(1)]],
++                         device const float4 *qscale [[buffer(2)]],
++                         device const float4 *kscale [[buffer(3)]],
++                         device const float4 *angles [[buffer(4)]],
++                         device ushort4 *q [[buffer(5)]],
++                         device ushort4 *k [[buffer(6)]],
++                         constant uint& pairs [[buffer(7)]],
++                         uint i [[thread_position_in_grid]]) {
++#pragma clang fp reassociate(off) contract(off)
++    uint lane = i % 16;
++    uint h = (i / 16) % 72;
++    uint r = i / (72 * 16);
++    uint src = (r*80 + h)*32 + lane;
++    float inv = norm[i / 16];
++    device const float4 *weight = h < 64 ? qscale : kscale;
++    device ushort4 *dest = h < 64 ? q + (r*64 + h)*32 : k + (r*8+h-64)*32;
++    // The full MAGI-2 checkpoint rotates 96 channels per 128-wide head.
++    // Its trailing 32 channels are normalized and scaled, without rotation.
++    if (lane >= pairs) {
++        dest[lane+12] = to_bf16((from_bf16(raw[src+12]) * inv) * weight[lane+12]);
++        dest[lane+16] = to_bf16((from_bf16(raw[src+16]) * inv) * weight[lane+16]);
++        return;
++    }
++    float4 a = (from_bf16(raw[src]) * inv) * weight[lane];
++    float4 b = (from_bf16(raw[src+pairs]) * inv) * weight[lane+pairs];
++    float4 sn = angles[(2*r)*pairs + lane];
++    float4 cs = angles[(2*r+1)*pairs + lane];
++    dest[lane] = to_bf16(a*cs-b*sn);
++    dest[lane+pairs] = to_bf16(b*cs+a*sn);
++}
++
++// FP32 RMS norm around the existing PyTorch reduction.
++kernel void magi_power(device const ushort4 *src [[buffer(0)]],
++                       device float4 *dst [[buffer(1)]], uint i [[thread_position_in_grid]]) {
++    float4 f=from_bf16(src[i]);
++    dst[i]=f*f;
++}
++kernel void magi_normalize(device const ushort4 *src [[buffer(0)]],
++                           device const float *inv [[buffer(1)]],
++                           device float4 *dst [[buffer(2)]],
++                           constant uint& width [[buffer(3)]], uint i [[thread_position_in_grid]]) {
++    dst[i]=from_bf16(src[i])*inv[i/width];
++}
++kernel void magi_rescale(device const ushort4 *src [[buffer(0)]],
++                         device const float *inv [[buffer(1)]],
++                         device const float4 *weight [[buffer(2)]],
++                         device ushort4 *dst [[buffer(3)]],
++                         constant uint& width [[buffer(4)]], uint i [[thread_position_in_grid]]) {
++#pragma clang fp reassociate(off) contract(off)
++    dst[i]=to_bf16((from_bf16(src[i])*inv[i/width])*weight[i%width]);
++}
++
++// MAGI-2 fixed widths. Follow the sum sequence used by the local PyTorch
++// Metal backend (d0f2af8b66b20da4baa50644c0cd3f887a2eae2e). Input is
++// BF16, products and sums are FP32. Outputs are row means, before rsqrt.
++kernel void magi_moment(device const ushort4 *input [[buffer(0)]],
++                        device float *result [[buffer(1)]],
++                        constant uint &quads [[buffer(2)]],
++                        uint work [[thread_position_in_grid]],
++                        uint lane [[thread_index_in_simdgroup]]) {
++#pragma clang fp reassociate(off) contract(off)
++    const uint r = work >> 5;
++    const uint start = r * quads + 2 * lane;
++    float4 a(0.0f), b(0.0f);
++    for (uint j = 0; j < quads; j += 64) {
++        const float4 x = from_bf16(input[start + j]);
++        const float4 y = from_bf16(input[start + j + 1]);
++        a += x * x;
++        b += y * y;
++    }
++    const float first = ((a.x + a.y) + a.z) + a.w;
++    const float last = (((first + b.x) + b.y) + b.z) + b.w;
++    const float total = simd_sum(last);
++    if (lane == 0) result[r] = total / float(quads * 4);
++}
++
++kernel void magi_qk_moment(device const ushort4 *qkv [[buffer(0)]],
++                           device float *result [[buffer(1)]],
++                           uint work [[thread_position_in_grid]]) {
++#pragma clang fp reassociate(off) contract(off)
++    // 72 Q and K heads followed by eight V heads in the source.
++    const uint head = work / 8;
++    const uint local = work & 7;
++    const uint offset = (head + (head / 72) * 8) * 32 + local;
++    float value = 0;
++    for (uint j = 0; j < 32; j += 8) {
++        float4 x = from_bf16(qkv[offset + j]);
++        float4 sq = x * x;
++        value = (((value + sq.x) + sq.y) + sq.z) + sq.w;
++    }
++    value += simd_shuffle_down(value, 4);
++    value += simd_shuffle_down(value, 2);
++    value += simd_shuffle_down(value, 1);
++    if (local == 0) result[head] = value * (1.0f / 128.0f);
++}
++
++// Match contiguous [n,4,4] sums in the local PyTorch 2.15 MPS build for
++// n >= 4096. Columns add serially, rows add adjacent pairs. Keep all 20 rounds.
++inline float4 magi_normalize4(float4 row) {
++#pragma clang fp reassociate(off) contract(off)
++    float total = ((row.x + row.y) + (row.z + row.w)) + 1.0e-12f;
++    return row / total;
++}
++
++kernel void magi_sinkhorn4(device const float4 *input [[buffer(0)]],
++                           device float4 *out [[buffer(1)]],
++                           uint tid [[thread_position_in_grid]]) {
++#pragma clang fp reassociate(off) contract(off)
++    const uint base = tid * 4;
++    float4 a = input[base], b = input[base + 1];
++    float4 c = input[base + 2], d = input[base + 3];
++    for (ushort round = 0; round < 20; ++round) {
++        float4 scale = (((a + b) + c) + d) + 1.0e-12f;
++        a = magi_normalize4(a / scale);
++        b = magi_normalize4(b / scale);
++        c = magi_normalize4(c / scale);
++        d = magi_normalize4(d / scale);
++    }
++    out[base] = a; out[base + 1] = b;
++    out[base + 2] = c; out[base + 3] = d;
++}
++
++// Preserve the two FP32 inputs to the attention gate multiplication.
++// Round only at the final BF16 store. Each gate covers 128 channels.
++kernel void magi_attention_gate(device const ushort4 *attended [[buffer(0)]],
++                                device const float *gates [[buffer(1)]],
++                                device ushort4 *out [[buffer(2)]],
++                                uint idx [[thread_position_in_grid]]) {
++    out[idx] = to_bf16(from_bf16(attended[idx]) * gates[idx / 32]);
++}
+diff --git a/backend/magi2.py b/backend/magi2.py
+index d75bdfa..73eed19 100644
+--- a/backend/magi2.py
++++ b/backend/magi2.py
+@@ -1,4 +1,4 @@
+-# Modified for ComfyUI-MAGI2Wrapper. Local imports and single-device execution.
++# Modified for ComfyUI-MAGI2Wrapper. Local imports, single-device execution and batched residual normalization.
+ # Copyright (c) 2026 SandAI. All Rights Reserved.
+ #
+ # Use of this source code is governed by the license in the LICENSE file at the root of this repository.
+@@ -49,14 +49,26 @@ class ForwardContext:
+         self.perm = torch.argsort(modality, stable=True)
+         self.inv_perm = torch.argsort(self.perm)
+         self.sizes = torch.bincount(modality, minlength=NUM_MODALITY).tolist()
++        self.identity_order = modality.device.type == "mps" and torch.equal(
++            self.perm, torch.arange(len(modality), device=modality.device, dtype=self.perm.dtype))
+         self.valid = valid
+ 
+ 
+ def rms_norm(
+-    x: torch.Tensor, weight: Optional[torch.Tensor], sizes: list[int], eps: float, out_dtype: torch.dtype
++    x: torch.Tensor, weight: Optional[torch.Tensor], sizes: list[int], eps: float, out_dtype: torch.dtype,
++    *, fast=False,
+ ) -> torch.Tensor:
+     """RMSNorm over the last dim, unscaled if ``weight`` is None; a weight of several modalities [E * dim] applies to
+     the modality-sorted rows of ``x`` by ``sizes``."""
++    if fast and x.device.type == "mps" and eps == 1e-6 and x.ndim == 2:
++        from .mps import rms_rows
++        if weight is None or weight.numel() == x.shape[1] or len(x) in sizes:
++            single = weight
++            if weight is not None and weight.numel() > x.shape[1]:
++                single = weight.view(-1, x.shape[1])[sizes.index(len(x))]
++            result = rms_rows(x, single, out_dtype)
++            if result is not None:
++                return result
+     t = x.float()
+     t = t * torch.rsqrt(t.pow(2).mean(-1, keepdim=True) + eps)
+     if weight is None:
+@@ -79,8 +91,8 @@ class RMSNorm(nn.Module):
+         self.num_modality, self.out_dtype, self.eps = num_modality, out_dtype, eps
+         self.weight = nn.Parameter(torch.ones(num_modality * dim, dtype=torch.float32))
+ 
+-    def forward(self, x: torch.Tensor, sizes: list[int]) -> torch.Tensor:
+-        return rms_norm(x, self.weight, sizes, self.eps, self.out_dtype or x.dtype)
++    def forward(self, x: torch.Tensor, sizes: list[int], *, fast=False) -> torch.Tensor:
++        return rms_norm(x, self.weight, sizes, self.eps, self.out_dtype or x.dtype, fast=fast)
+ 
+ 
+ class GroupedLinear(nn.Module):
+@@ -300,18 +312,29 @@ class HyperConnection(nn.Module):
+         self.proj = GroupedLinear(n * c, 2 * n + n * n, num_modality, dtype=torch.float32)
+         self.bias = nn.Parameter(torch.empty(2 * n + n * n, dtype=torch.float32))
+ 
+-    def pre(self, s: torch.Tensor, ctx: ForwardContext) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+-        """Streams s [T, n, c] -> (h_post [T, n], h_res [T, n, n], branch input [T, c]), all in s's dtype."""
++    def normalize_residual(self, m):
++        for _ in range(self.SINKHORN_ITERS):
++            m = m / (m.sum(dim=-2, keepdim=True) + self.EPS)
++            m = m / (m.sum(dim=-1, keepdim=True) + self.EPS)
++        return m
++
++    def pre(self, s: torch.Tensor, ctx: ForwardContext, *, defer=False) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
++        """Return post scale, residual matrix and branch input. Deferred matrices stay FP32 until normalized."""
+         T, n = s.shape[0], self.n
+-        x = rms_norm(s.flatten(1), None, [], 1e-6, torch.float32)
++        x = rms_norm(s.flatten(1), None, [], 1e-6, torch.float32, fast=defer)
+         h = self.proj(x, ctx.sizes) + self.bias
+         pre, post, res = h.split([n, n, n * n], dim=-1)
+         m = torch.softmax(res.view(T, n, n), dim=-1) + self.EPS
+-        for _ in range(self.SINKHORN_ITERS):
+-            m = m / (m.sum(dim=-2, keepdim=True) + self.EPS)
+-            m = m / (m.sum(dim=-1, keepdim=True) + self.EPS)
+-        mixed = torch.einsum("tn,tnc->tc", torch.sigmoid(pre).to(s.dtype).float(), s.float())
+-        return (2 * torch.sigmoid(post)).to(s.dtype), m.to(s.dtype), mixed.to(s.dtype)
++        if not defer:
++            m = self.normalize_residual(m).to(s.dtype)
++        coeff = torch.sigmoid(pre).to(s.dtype)
++        mixed = None
++        if defer and s.device.type == "mps":
++            from .mps import mix_input
++            mixed = mix_input(s, coeff.contiguous())
++        if mixed is None:
++            mixed = torch.einsum("tn,tnc->tc", coeff.float(), s.float())
++        return (2 * torch.sigmoid(post)).to(s.dtype), m, mixed.to(s.dtype)
+ 
+     @staticmethod
+     def post(s: torch.Tensor, out: torch.Tensor, h_post: torch.Tensor, h_res: torch.Tensor) -> torch.Tensor:
+diff --git a/backend/media.py b/backend/media.py
+index f721957..c23a28d 100644
+--- a/backend/media.py
++++ b/backend/media.py
+@@ -64,7 +64,7 @@ def _render(model, video, fps, device, dtype, rows, columns, interrupt, on_windo
+ 
+ @torch.inference_mode()
+ def decode_video(path, video, fps, device, tile_size=512, interrupt=None, progress=None):
+-    """Decode [48,T,h,w] latents to CPU Comfy IMAGE. Zero disables spatial tiling.
++    """Decode [48,T,h,w] latents to CPU Comfy IMAGE. Zero prefers a full frame.
+ 
+     progress(done, total) counts completed temporal windows across all spatial
+     tiles. The caller handles the final unit after decoding audio.
+@@ -84,6 +84,16 @@ def decode_video(path, video, fps, device, tile_size=512, interrupt=None, progre
+     model = load_decoder(path, device, dtype)
+     full_size = max(video.shape[-2:]) * 16
+     size = min(tile_size or full_size, full_size)
++    if device.type == "mps":
++        from .memory import mps_decode_plan
++        frames = 1 + 4 * (video.shape[1] - 1) + int(fps == 25)
++        planned, reclaim = mps_decode_plan(video.shape[-1] * 16, video.shape[-2] * 16, size, frames)
++        if reclaim:
++            log.info("MAGI-2 full-frame Metal decode with intermediate buffer release")
++            model.reclaim_mps = True
++        if planned < size:
++            log.info("MAGI-2 using %d px video tiles for available unified memory", planned)
++        size = planned
+     done = 0
+ 
+     def on_window():
+@@ -103,11 +113,18 @@ def decode_video(path, video, fps, device, tile_size=512, interrupt=None, progre
+         try:
+             return _render(model, video, fps, device, dtype, rows, columns, interrupt,
+                            on_window if progress is not None else None)
+-        except torch.cuda.OutOfMemoryError:
+-            if device.type != "cuda" or size <= 128:
++        except RuntimeError as err:
++            cuda_oom = device.type == "cuda" and isinstance(err, torch.cuda.OutOfMemoryError)
++            metal_oom = device.type == "mps" and (isinstance(err, torch.OutOfMemoryError)
++                                                 or "MPS backend out of memory" in str(err))
++            if size <= 128 or not (cuda_oom or metal_oom):
+                 raise
+         # Release the previous exception's traceback and tensors before retrying.
+-        torch.cuda.empty_cache()
++        if device.type == "mps":
++            model.reclaim_mps = False
++            torch.mps.empty_cache()
++        else:
++            torch.cuda.empty_cache()
+         size = max(128, (size // 32) * 16)
+         log.warning("MAGI-2 decoder ran out of VRAM. Retrying with %d px tiles.", size)
+ 
+diff --git a/backend/memory.py b/backend/memory.py
+index d17662b..1eb3642 100644
+--- a/backend/memory.py
++++ b/backend/memory.py
+@@ -2,6 +2,7 @@
+ from dataclasses import replace
+ import logging
+ import math
++import os
+ 
+ import torch
+ 
+@@ -55,8 +56,101 @@ def fit_limits(options, tokens, ram_gib, vram_gib, *, retain=False):
+                    token_chunk=min(chunk, options.token_chunk), ram_cache_gb=ram, vram_cache_gb=vram)
+ 
+ 
++def fit_mps_limits(options, tokens, available_gib, metal_gib, *, retain=False,
++                   free_gib=None, direct=False):
++    """CPU and Metal allocations spend the same budget on Apple silicon."""
++    scratch = activation_reserve(tokens) + (4 if retain else 0)
++    extra_rows = 0
++    if (options.mps_linear is not None and options.token_chunk > 2048 and options.fast_grouped_mm
++            and tokens <= 32768 and min(available_gib, metal_gib) >= 192):
++        extra_rows = min(8192, options.token_chunk)
++        scratch += 3
++    # Keep room for the desktop, a pair of mapped expert layers and Metal workspace.
++    reserve = scratch + min(26, max(16, available_gib * .13))
++    packed = max(0, int(available_gib - reserve))
++    if free_gib is not None:
++        # macOS may compress inactive unified tensors before evicting mapped
++        # files. Prefer genuinely free pages when using a large fixed cache.
++        if direct:
++            # Aligned uncached reads need no duplicate file-cache working set.
++            # Credit only part of the reclaimable pages, and keep a ceiling
++            # for allocator fragmentation and for a busy desktop.
++            usable = free_gib + .70 * max(0, available_gib - free_gib)
++            packed = min(packed, max(0, int(min(available_gib * .74, usable - reserve))))
++        else:
++            packed = min(packed, max(0, int(max(available_gib * .35, free_gib - reserve))))
++    gpu = min(options.vram_cache_gb, packed, max(0, int(metal_gib - scratch - 6)))
++    cpu = min(options.ram_cache_gb, packed - gpu)
++    batch = 64 if available_gib >= 48 and metal_gib >= 16 else 16
++    chunk = 2048 if batch == 64 else 512
++    return replace(options, experts_per_batch=min(batch, options.experts_per_batch),
++                   token_chunk=min(chunk, options.token_chunk), ram_cache_gb=cpu, vram_cache_gb=gpu,
++                   mps_projection_rows=extra_rows)
++
++
++def _metal_headroom():
++    ratio = float(os.environ.get("PYTORCH_MPS_HIGH_WATERMARK_RATIO", "1.0"))
++    ceiling = torch.mps.recommended_max_memory() * min(ratio or 1.0, 1.0)
++    return max(0, ceiling - torch.mps.driver_allocated_memory())
++
++
++def mps_decode_plan(width, height, size, frames, *, allow_reclaim=True):
++    """Return (tile limit, reclaim buffers) under the current CPU and MPS limits."""
++    room = min(_available_ram(), _metal_headroom())
++    # FP32 TurboVAE used ~36 GiB for 848 x 480 here. Account separately for
++    # the complete CPU frame buffer and leave space for the desktop.
++    budget = max(0, room - 12 * _GIB - width * height * 12 * frames)
++    log.info("MAGI-2 Metal decoder: %.2f GiB room, %.2f GiB after frame buffer and reserve",
++             room / _GIB, budget / _GIB)
++    pixels = budget // (112 * 1024)
++    if min(width, size) * min(height, size) <= pixels:
++        return size, False
++    # A full 896 x 512 window on this MPS build can fit with the sampler
++    # cache still live if the decoder sheds unused heaps at levels 2 and 3.
++    # Restrict the tighter allowance to the measured layout and window count.
++    # Explicit smaller tiles and other PyTorch versions keep the general rule.
++    if (allow_reclaim and (width, height, size, frames) == (896, 512, 896, 65)
++            and getattr(torch.version, "git_version", None) == "d0f2af8b66b20da4baa50644c0cd3f887a2eae2e"
++            and budget >= 26 * _GIB):
++        return size, True
++    return min(size, max(128, math.isqrt(int(pixels)) // 16 * 16)), False
++
++
++def mps_decode_size(width, height, size, frames):
++    """Conservative cap for callers which cannot request buffer reclamation."""
++    return mps_decode_plan(width, height, size, frames, allow_reclaim=False)[0]
++
++
+ def plan_clip(options, tokens, device, session=None):
+     target = torch.device(device)
++    if target.type == "mps":
++        from .apple_memory import vm_stats
++        cpu, gpu = session.retained_gib(target) if session else (0, 0)
++        metal_gib = _metal_headroom() / _GIB + gpu
++        available = _available_ram() / _GIB + cpu + gpu
++        stats = vm_stats(include_files=False)
++        free = stats[0] / _GIB + cpu + gpu if stats else None
++        direct = options.prefetch and options.vram_cache_gb >= 16 and hasattr(torch.mps, '_host_alias_storage')
++        safe = fit_mps_limits(options, tokens, available, metal_gib, retain=session is not None,
++                              free_gib=free, direct=direct)
++        if session is not None and cpu + gpu > 0:
++            # A second prompt can have very few *unused* pages because the model
++            # and allocator are still live. Keep the same plan if it still fits
++            # the combined headroom and the requested bounds haven't tightened.
++            previous = session.retained_limits(target)
++            room = fit_mps_limits(options, tokens, available, metal_gib, retain=True)
++            if (previous is not None and previous.vram_cache_gb <= room.vram_cache_gb
++                    and previous.ram_cache_gb <= options.ram_cache_gb
++                    and previous.ram_cache_gb + previous.vram_cache_gb <= room.ram_cache_gb + room.vram_cache_gb
++                    and replace(previous, vram_cache_gb=room.vram_cache_gb, ram_cache_gb=room.ram_cache_gb) == room):
++                safe = previous
++        if safe.mps_projection_rows:
++            log.info("MAGI-2 Metal INT8 projections up to %d rows", safe.mps_projection_rows)
++        log.info("MAGI-2 Metal: %d experts, %d tokens/chunk, packed cache ≤ %d GiB "
++                 "(%d Metal + %d host) with %.1f GiB available for %d tokens",
++                 safe.experts_per_batch, safe.token_chunk, safe.vram_cache_gb + safe.ram_cache_gb,
++                 safe.vram_cache_gb, safe.ram_cache_gb, available, tokens)
++        return safe
+     if target.type != "cuda":
+         return fit_limits(options, tokens, _available_ram() / _GIB, 0)
+     cpu, gpu = session.retained_gib(target) if session else (0, 0)
+diff --git a/backend/metal_stream.py b/backend/metal_stream.py
+new file mode 100644
+index 0000000..bb2ea4d
+--- /dev/null
++++ b/backend/metal_stream.py
+@@ -0,0 +1,423 @@
++"""Overlap INT4 bank reads with the previous layer on Apple silicon.
++
++Read one or two layers ahead into shared MTLBuffers. No persistent CPU copy or
++read-ahead of cached tensors. The normal safetensors loader owns every
++other tensor. This path is specific to the full 482B INT4 checkpoint.
++"""
++
++import json
++import logging
++import math
++import mmap
++import os
++import struct
++import sys
++import threading
++import time
++from concurrent.futures import ThreadPoolExecutor
++from dataclasses import dataclass
++from pathlib import Path
++
++import torch
++from safetensors import safe_open
++
++from .apple_memory import disk_read_bytes, vm_stats
++from .weights import _GIB
++
++log = logging.getLogger(__name__)
++
++
++def _padding(offset, size):
++    # F_NOCACHE still populates the file cache on unaligned bulk reads. Start
++    # the I/O at the previous VM page and expose only the real tensor bytes.
++    return offset % mmap.PAGESIZE if size >= 1024**2 else 0
++
++
++@dataclass(frozen=True)
++class Bank:
++    key: str
++    offset: int
++    size: int
++    shape: tuple
++    dtype: torch.dtype = torch.int8
++
++    @property
++    def padding(self):
++        return _padding(self.offset, self.size)
++
++    @property
++    def allocation(self):
++        return self.size + self.padding
++
++
++def _banks(path, i):
++    prefix = f"block.layers.{i}.mlp.moe_mlp."
++    names = {prefix + "W_down.weight": (4096, 512, 1024), prefix + "W_gate_up.weight": (4096, 4096, 256)}
++    # Let safetensors validate the entire header before using any offsets.
++    with safe_open(path, framework="pt", device="cpu") as handle:
++        if not names.keys() <= set(handle.keys()):
++            return ()
++        with Path(path).open("rb") as f:
++            (length,) = struct.unpack("<Q", f.read(8))
++            if length > 100_000_000:
++                raise ValueError(f"Oversize safetensors header in {path}")
++            header = json.loads(f.read(length))
++        pairs = []
++        for key, shape in names.items():
++            meta = header[key]
++            if meta["dtype"] != "I8" or tuple(meta["shape"]) != shape:
++                return ()
++            start, end = meta["data_offsets"]
++            if start < 0 or end - start != shape[0] * shape[1] * shape[2]:
++                raise ValueError(f"Bad INT4 bank size for {key}")
++            pairs.append(Bank(key, 8 + length + start, end - start, shape))
++        # Also stage the large attention, scale and routing matrices. Faulting
++        # them from a competing mapping on the compute thread serializes I/O.
++        for key, meta in header.items():
++            if key in names or key == "__metadata__" or meta["dtype"] not in ("F32", "I8"):
++                continue
++            start, end = meta["data_offsets"]
++            if end - start < 1024**2:
++                continue
++            shape = tuple(meta["shape"])
++            dtype = torch.float32 if meta["dtype"] == "F32" else torch.int8
++            if start < 0 or end - start != math.prod(shape) * dtype.itemsize:
++                raise ValueError(f"Bad tensor size for {key}")
++            pairs.append(Bank(key, 8 + length + start, end - start, shape, dtype))
++        return tuple(pairs)
++
++
++def resident_keys(pairs, budget):
++    """Spread SSD work evenly. Hold both banks, only the gate, only down, or neither."""
++    units = min(len(pairs) * 3, max(0, budget // (2 * _GIB)))
++    keys = set()
++    for i, (down, gate) in enumerate(pairs):
++        cost = (i + 1) * units // len(pairs) - i * units // len(pairs)
++        if cost & 1:
++            keys.add(down.key)
++        if cost & 2:
++            keys.add(gate.key)
++    return keys
++
++
++def reclaimable_keys(pairs, keep, gib):
++    """Allow a few evenly spaced, nonresident 2 GiB banks into the system file cache."""
++    candidates = [b.key for b, _ in pairs if b.size == 2 * _GIB and b.key not in keep]
++    n = len(candidates)
++    limit = min(n, max(0, min(22, gib)) // 2)
++    return {
++        key for i, key in enumerate(candidates)
++        if (i + 1) * limit // n > i * limit // n
++    }
++
++
++def file_cache_limit(retained, requested=None):
++    """Bound cache hints by the free plus reclaimable pool at the start of a job."""
++    stats = vm_stats()
++    if stats is None or stats[0] < 32 * _GIB:
++        return 0
++    # Subtracting the retained weights twice would penalize a warm request.
++    # This is an upper bound on eligible file ranges, never a pinned allocation.
++    capacity = 22 if stats[0] + retained >= 212 * _GIB else 16
++    if requested is None:
++        return capacity
++    return min(capacity, max(0, int(requested)))
++
++
++def _read(path, offset, target, stop, allow_cache=False):
++    import fcntl
++
++    with open(path, "rb", buffering=0) as f:
++        # All permanent Metal allocations bypass the file cache. A bounded
++        # subset of repeatedly streamed ranges may use normal read hints.
++        if not allow_cache:
++            try:
++                fcntl.fcntl(f, fcntl.F_NOCACHE, 1)
++            except (AttributeError, OSError):
++                # Some network and virtual filesystems don't implement F_NOCACHE.
++                pass
++        f.seek(offset)
++        pos = 0
++        while pos < len(target) and not stop.is_set():
++            n = f.readinto(target[pos : pos + 8 * 1024**2])
++            if not n:
++                raise EOFError(f"Short read in {path} at {offset + pos}")
++            pos += n
++
++
++def _host_buffer(tensor):
++    store = torch.mps._host_alias_storage(tensor.untyped_storage())
++    view = torch.empty(0, dtype=torch.uint8, device="cpu").set_(store, 0, (tensor.nbytes,), (1,))
++    return memoryview(view.numpy()).cast("B")
++
++
++def read_gguf(path, offset, length, device):
++    """Direct read of one contiguous GGUF matrix using the same ordering as a bank."""
++    pad = _padding(offset, length)
++    data = torch.empty(length + pad, dtype=torch.uint8, device=device)
++    torch.mps.synchronize()
++    _read(path, offset - pad, _host_buffer(data), threading.Event())
++    torch.mps.synchronize()
++    return data[pad:]
++
++
++class _LayerCache:
++    def __init__(self, base, temporary):
++        self.base = base
++        self.temporary = temporary
++
++    def get(self, handle, key):
++        if key in self.temporary:
++            return self.temporary[key]
++        return self.base.get(handle, key)
++
++
++def _ahead(pending, frozen, short_clip):
++    """Add one scratch slot for short jobs with enough headroom and only down banks missing."""
++    if (not short_clip or not frozen or len(pending) < 3 or
++            any(len(group) != 1 or group[0].size > 2 * _GIB for _, group in pending)):
++        return 1
++    stats = vm_stats()
++    return 2 if stats is not None and stats[0] >= 34 * _GIB else 1
++
++
++def _scratch_plan(pending, keep, slots=2):
++    """Reserve independent current/next slots. Never let a 2 GiB weight pin a recycled 4 GiB buffer."""
++    plan = {}
++    for seq, (_, group) in enumerate(pending):
++        cold = sorted((b for b in group if b.key not in keep), key=lambda b: -b.size)
++        for pos, bank in enumerate(cold):
++            slot = (seq % slots, pos)
++            plan[slot] = max(plan.get(slot, 0), bank.allocation)
++    return plan
++
++
++def _submit(pool, cancel, path, banks, device, slots, parity, keep, paged=()):
++    tensors, raw = {}, {}
++    pos = 0
++    for b in sorted(banks, key=lambda b: -b.size):
++        if b.key in keep:
++            data = torch.empty(b.allocation, device=device, dtype=torch.int8)
++        else:
++            data = slots[parity, pos][: b.allocation]
++            pos += 1
++        raw[b.key] = data
++        tensors[b.key] = data[b.padding :].view(b.dtype).view(b.shape)
++    # _host_alias_storage bypasses automatic ordering. Drain outstanding
++    # Metal work before CPU writes, and fence again after the futures join.
++    torch.mps.synchronize()
++    futures = []
++    for bank in banks:
++        buf = _host_buffer(raw[bank.key])
++        for start in range(0, bank.allocation, _GIB):
++            futures.append(
++                pool.submit(
++                    _read, path, bank.offset - bank.padding + start, buf[start : start + _GIB], cancel,
++                    bank.key in paged and bank.key not in keep,
++                )
++            )
++    return tensors, futures
++
++
++class PressureMonitor:
++    """Relieve early compression before it turns into sustained swap I/O."""
++
++    def __init__(self):
++        self.initial = self.last = vm_stats()
++        self.allow_file_cache = self.initial is not None and self.initial[0] >= 32 * _GIB
++        self.auto_cache = os.getenv("MAGI2_MAC_FILE_CACHE_GIB") is None
++        self.weak_passes = 0
++
++    def file_ranges(self, candidates, banks):
++        """Shrink within the existing warm set. Never request a new range on a miss."""
++        if not self.allow_file_cache:
++            return ()
++        if self.weak_passes < 3 or len(candidates) <= 8:
++            return candidates
++        # Retain eight 2 GiB down banks distributed across the original layers.
++        eligible = [b.key for layer in banks for b in layer if b.key in candidates]
++        n = len(eligible)
++        return {key for i, key in enumerate(eligible) if (i + 1) * 8 // n > i * 8 // n}
++
++    def observe_reads(self, logical, before, after):
++        """Use physical I/O as a hint only. The counter also includes unrelated reads."""
++        if not self.auto_cache or not self.allow_file_cache or self.weak_passes >= 3:
++            return
++        if before is None or after is None or not 0 <= after - before <= logical + _GIB:
++            self.weak_passes = 0
++            return
++        # Give macOS several sweeps to settle. If we consistently save less
++        # than 15 GiB, fall back to the smaller 16 GiB set until this clip ends.
++        benefit = logical - (after - before)
++        self.weak_passes = self.weak_passes + 1 if benefit < 15 * _GIB else 0
++        if self.weak_passes == 3:
++            log.info("MAGI-2 lowered file-cache allowance to 16 GiB after three low-hit passes")
++
++    def trim(self, cache, completed):
++        stats = vm_stats()
++        if stats is None or self.initial is None:
++            self.allow_file_cache = False
++            return
++        available, compressed, out = stats
++        # Disable the optional read hint before the pressure guard would
++        # have to release packed weights. File-backed pages stay reclaimable.
++        if available < 29 * _GIB or compressed - self.initial[1] > _GIB // 2 or out > self.initial[2]:
++            self.allow_file_cache = False
++        if (
++            available < 10 * _GIB
++            or compressed - self.initial[1] > 6 * _GIB
++            or out - self.initial[2] > _GIB // 4
++        ):
++            raise MemoryError(
++                "MAGI-2 stopped under unified memory pressure. "
++                "Reduce the Metal cache or clip resolution and retry."
++            )
++        if available >= 18 * _GIB and compressed - self.last[1] < _GIB and out - self.last[2] < _GIB // 16:
++            return
++        # Do not invalidate the current prefetch plan. Only retire banks which
++        # have finished executing. The next step will refill them from disk.
++        released = 0
++        for pair in completed:
++            for b in pair[:2]:
++                if b.key in cache.tensors:
++                    del cache.tensors[b.key]
++                    cache.vram_used -= b.size
++                    released += b.size
++            if released >= 12 * _GIB:
++                break
++        cache.remaining = cache.vram_remaining = 0
++        cache.frozen = True
++        if released:
++            torch.mps.synchronize()
++            torch.mps.empty_cache()
++            self.last = stats
++            log.warning(
++                "MAGI-2 released %.1f GiB of packed Metal weights under memory pressure", released / _GIB
++            )
++
++
++class MetalStream:
++    @classmethod
++    def create(cls, files, cache):
++        if (
++            sys.platform != "darwin"
++            or cache is None
++            or cache.device.type != "mps"
++            or not hasattr(torch.mps, "_host_alias_storage")
++            or cache.vram_remaining + cache.vram_used < 16 * _GIB
++        ):
++            return None
++        banks = [_banks(path, i) for i, path in enumerate(files)]
++        pairs = [p[:2] for p in banks if p]
++        if not pairs:
++            return None
++        size = sum(b.size for pair in pairs for b in pair)
++        other = sum(Path(f).stat().st_size for f in files) - size
++        keep = resident_keys(pairs, cache.vram_remaining + cache.vram_used - other)
++        log.info(
++            "MAGI-2 Metal direct reads: %d of %d expert banks selected for retention",
++            len(keep),
++            len(pairs) * 2,
++        )
++        keep.update(b.key for group in banks for b in group[2:])
++        result = cls(files, banks, keep)
++        if cache.vram_remaining + cache.vram_used >= 150 * _GIB:
++            hint = file_cache_limit(cache.vram_used, os.getenv("MAGI2_MAC_FILE_CACHE_GIB"))
++            result.paged = reclaimable_keys(pairs, keep, hint)
++            log.info("MAGI-2 allows reclaimable file caching on %d GiB of streamed weights",
++                     len(result.paged) * 2)
++        return result
++
++    def __init__(self, files, banks, keep):
++        self.files, self.banks, self.keep = files, banks, keep
++        self.paged = set()
++
++    def layers(self, cache, interrupt, *, pressure=None, start_layer=0, short_clip=False):
++        pending = []
++        for i, pair in enumerate(self.banks):
++            if i < start_layer:
++                continue
++            needed = [b for b in pair if b.key not in cache.tensors]
++            if needed:
++                pending.append((i, needed))
++        stop = threading.Event()
++        wait = 0.0
++        total = sum(b.size for _, group in pending for b in group)
++        keep = self.keep if not cache.frozen else set()
++        ahead = _ahead(pending, cache.frozen, short_clip)
++        plan = _scratch_plan(pending, keep, ahead + 1)
++        slots = {key: torch.empty(n, device=cache.device, dtype=torch.int8) for key, n in plan.items()}
++        seq = 0
++
++        def schedule():
++            nonlocal seq
++            if not pending:
++                return None, None, None
++            i, banks = pending.pop(0)
++            parity = seq % (ahead + 1)
++            seq += 1
++            paged = eligible if pressure.allow_file_cache else ()
++            return i, *_submit(pool, stop, self.files[i], banks, cache.device, slots, parity, keep, paged)
++
++        with ThreadPoolExecutor(4, thread_name_prefix="magi-metal") as pool:
++            succeeded = False
++            try:
++                if pressure is None:
++                    pressure = PressureMonitor()
++                eligible = pressure.file_ranges(self.paged, self.banks)
++                observe = (pressure.auto_cache and cache.frozen and len(eligible) > 8
++                           and total >= 2 * len(eligible) * _GIB and start_layer <= 2)
++                before = disk_read_bytes() if observe else None
++                # A ring with one slot for the active layer and one per
++                # pending read. The previous GPU reader has drained when
++                # its slot comes around again. Keep the queue bounded.
++                queue = [schedule() for _ in range(ahead)]
++                for i, path in enumerate(self.files):
++                    if i < start_layer:
++                        continue
++                    interrupt()
++                    pressure.trim(cache, self.banks[:i])
++                    if i != queue[0][0]:
++                        yield i, path, cache
++                        continue
++                    _, current, futures = queue.pop(0)
++                    begin = time.perf_counter()
++                    for future in futures:
++                        future.result()
++                    torch.mps.synchronize()
++                    wait += time.perf_counter() - begin
++                    if not cache.frozen:
++                        for key, value in current.items():
++                            if key in keep and value.nbytes <= cache.vram_remaining:
++                                cache.tensors[key] = value
++                                cache.vram_remaining -= value.nbytes
++                                cache.vram_used += value.nbytes
++                        del value
++                    queue.append(schedule())
++                    try:
++                        yield i, path, _LayerCache(cache, current)
++                    finally:
++                        current.clear()
++                pressure.trim(cache, self.banks)
++                if observe:
++                    pressure.observe_reads(total, before, disk_read_bytes())
++                succeeded = True
++            finally:
++                stop.set()
++                if not succeeded:
++                    # A cancelled generator or a failed read can leave traceback
++                    # frames alive. Drop their references to the full cache.
++                    cache.tensors.clear()
++                    cache.ram_used = cache.vram_used = 0
++                    cache.remaining = cache.vram_remaining = 0
++                    cache.frozen = True
++        cache.frozen = True
++        log.info(
++            "MAGI-2 Metal streamed %.2f GiB, %.2f GiB staging, %.2f s at layer boundaries, "
++            "%.2f GiB live / %.2f GiB driver",
++            total / _GIB,
++            sum(plan.values()) / _GIB,
++            wait,
++            torch.mps.current_allocated_memory() / _GIB,
++            torch.mps.driver_allocated_memory() / _GIB,
++        )
+diff --git a/backend/mps.py b/backend/mps.py
+new file mode 100644
+index 0000000..3cf0f1a
+--- /dev/null
++++ b/backend/mps.py
+@@ -0,0 +1,289 @@
++"""Apple Metal acceleration for MAGI-2. No device discovery at import time."""
++
++from functools import lru_cache
++from pathlib import Path
++
++import torch
++
++# The reduction order belongs to this pinned MPS build. Keep the portable
++# torch.mean fallback for shorter rows and every other torch version.
++_MATCH_MOMENTS = getattr(torch.version, "git_version", None) == "d0f2af8b66b20da4baa50644c0cd3f887a2eae2e"
++
++
++@lru_cache(maxsize=1)
++def _library():
++    return torch.mps.compile_shader(Path(__file__).with_name("magi2.metal").read_text())
++
++
++def unpack_int4(q, scale):
++    """Expand low-nibble-first signed weights with one FP32 scale per output row."""
++    if (
++        q.device.type != "mps"
++        or q.dtype != torch.int8
++        or q.ndim not in (2, 3)
++        or scale.dtype != torch.float32
++        or scale.shape != q.shape[:-1]
++        or scale.device != q.device
++        or not q.is_contiguous()
++        or not scale.is_contiguous()
++        or q.shape[-1] % 64
++        or not 0 < q.numel() < 2**31
++        or not hasattr(torch.mps, "compile_shader")
++    ):
++        return None
++    out = q.new_empty((*q.shape[:-1], 2 * q.shape[-1]), dtype=torch.bfloat16)
++    _library().magi_unpack(q, scale, out, q.shape[-1] // 4, threads=(q.numel() // 4,), group_size=(256,))
++    return out
++
++
++def gguf_into(packed, kind, dst):
++    """Decode complete Qwen blocks directly to a contiguous BF16 destination."""
++    size = {"Q4_K": 144, "Q5_K": 176, "Q6_K": 210, "Q8_0": 34}.get(kind)
++    if (
++        size is None
++        or dst.dtype != torch.bfloat16
++        or not dst.is_contiguous()
++        or packed.dtype != torch.uint8
++        or not packed.is_contiguous()
++        or dst.device != packed.device
++        or dst.device.type != "mps"
++        or not hasattr(torch.mps, "compile_shader")
++    ):
++        return False
++    count = 32 if size == 34 else 256
++    if not 0 < dst.numel() < 2**31 or dst.numel() % count or packed.numel() != dst.numel() // count * size:
++        return False
++    _library().magi_gguf(packed, dst, size, threads=(dst.numel(),), group_size=(256,))
++    return True
++
++
++def _valid_bf16(x):
++    return (
++        x.device.type == "mps"
++        and x.dtype == torch.bfloat16
++        and x.is_contiguous()
++        and 0 < x.numel() < 2**31
++        and not (torch.is_grad_enabled() and x.requires_grad)
++        and hasattr(torch.mps, "compile_shader")
++    )
++
++
++def swiglu(pair):
++    """Apply the FP32 clamped gate and up projection, rounded back to BF16."""
++    if not _valid_bf16(pair) or pair.shape[-1] % 8:
++        return None
++    d = pair.shape[-1] // 2
++    result = pair.new_empty((*pair.shape[:-1], d))
++    _library().magi_swiglu(pair, result, d // 4, threads=(result.numel() // 4,), group_size=(256,))
++    return result
++
++
++def mix_input(streams, pre):
++    """Reduce four streams using the MPS FP32 contraction order."""
++    if not (_valid_bf16(streams) and _valid_bf16(pre)):
++        return None
++    tokens, n, width = streams.shape
++    if n != 4 or width != 6144 or pre.shape != (tokens, n):
++        return None
++    mixed = streams.new_empty((tokens, width))
++    _library().mix_pre(streams, pre, mixed, width // 4, threads=(mixed.numel() // 4,), group_size=(256,))
++    return mixed
++
++
++def finish_residual(streams, branch, post, res):
++    """Fuse the four-way FP32 residual contraction, branch update and BF16 cast."""
++    if not all(_valid_bf16(x) for x in (streams, branch, post, res)):
++        return False
++    tokens, n, width = streams.shape
++    if (
++        n != 4
++        or width % 4
++        or branch.shape != (tokens, width)
++        or post.shape != (tokens, n)
++        or res.shape != (tokens, n, n)
++    ):
++        return False
++    if width == 6144:
++        _library().mix_post(
++            streams, branch, post, res, width // 4, threads=(branch.numel() // 4,), group_size=(256,)
++        )
++    else:
++        # MPS selects another contraction order for some smaller widths.
++        mixed = torch.einsum("tij,tjc->tic", res.float(), streams.float()).contiguous()
++        _library().magi_finish_residual(
++            mixed, branch, post, streams, width // 4, threads=(branch.numel() // 4,), group_size=(256,)
++        )
++    return True
++
++
++def rms_rows(x, scale, output):
++    """Keep torch's reduction order and FP32 reciprocal square root.
++
++    Read BF16 and square in registers for the measured contiguous cases.
++    For short rows, PyTorch selects a different split reduction.
++    """
++    if x.ndim != 2 or not _valid_bf16(x):
++        return None
++    unscaled = scale is None
++    if unscaled:
++        if x.shape[1] != 24576 or output != torch.float32:
++            return None
++    elif (
++        x.shape[1] != 6144
++        or output != torch.bfloat16
++        or scale.shape != (6144,)
++        or scale.device != x.device
++        or scale.dtype != torch.float32
++        or not scale.is_contiguous()
++    ):
++        return None
++    lib = _library()
++    shape = {"threads": (x.numel() // 4,), "group_size": (256,)}
++    square = None
++    if _MATCH_MOMENTS and len(x) >= 512:
++        means = x.new_empty((len(x), 1), dtype=torch.float32)
++        lib.magi_moment(x, means, x.shape[-1] // 4, threads=(len(x) * 32,), group_size=(256,))
++    else:
++        square = x.new_empty(x.shape, dtype=torch.float32)
++        lib.magi_power(x, square, **shape)
++        means = square.mean(-1, keepdim=True)
++    inverse = torch.rsqrt(means + 1e-6)
++    if unscaled:
++        if square is None:
++            square = x.new_empty(x.shape, dtype=torch.float32)
++        lib.magi_normalize(x, inverse, square, x.shape[-1] // 4, **shape)
++        return square
++    del square
++    out = torch.empty_like(x)
++    lib.magi_rescale(x, inverse, scale, out, x.shape[-1] // 4, **shape)
++    return out
++
++
++def sinkhorn4(matrix, iterations, epsilon):
++    """Match both four-element sums on the pinned MPS build for large batches."""
++    if not (
++        _MATCH_MOMENTS
++        and iterations == 20
++        and epsilon == 1e-12
++        and matrix.device.type == "mps"
++        and matrix.dtype == torch.float32
++        and matrix.ndim == 3
++        and matrix.shape[1:] == (4, 4)
++        and matrix.is_contiguous()
++        and matrix.storage_offset() % 4 == 0
++        and 4096 <= len(matrix) < 2**26
++        and not (matrix.requires_grad and torch.is_grad_enabled())
++        and hasattr(torch.mps, "compile_shader")
++    ):
++        return None
++    result = torch.empty_like(matrix)
++    _library().magi_sinkhorn4(matrix, result, threads=(len(matrix),), group_size=(128,))
++    return result
++
++
++def apply_attention_gate(attended, gates):
++    """Expand, multiply and round without writing an intermediate FP32 sequence."""
++    if not (
++        _valid_bf16(attended)
++        and attended.ndim == 3
++        and attended.shape[1:] == (64, 128)
++        and gates.device == attended.device
++        and gates.dtype == torch.float32
++        and gates.shape == attended.shape[:2]
++        and gates.is_contiguous()
++        and attended.storage_offset() % 4 == 0
++    ):
++        return None
++    part = attended.new_empty((len(attended), 8192))
++    _library().magi_attention_gate(attended, gates, part, threads=(part.numel() // 4,), group_size=(256,))
++    return part
++
++
++def route_heads(src, routing, bias, scale):
++    """Keep the per-head FP32 routing math and issue one count transfer per layer.
++
++    Sorting within a row of [heads, tokens * 8] is independent for each head.
++    Integer scatter counts are order independent. Preserve the stable order
++    of tokens with the same expert, including top-k ties.
++    """
++    import torch.nn.functional as F
++
++    heads = src.shape[1]
++    weights, indices = [], []
++    for h in range(heads):
++        scores = torch.sigmoid(F.linear(src[:, h].float(), routing[h]))
++        ids = (scores + bias[h]).topk(8, dim=-1).indices
++        weights.append(F.normalize(scores.gather(1, ids), p=1, dim=-1, eps=1e-12) * scale)
++        indices.append(ids.flatten())
++    del scores, ids
++    flat = torch.stack(indices)
++    order = flat.argsort(stable=True, dim=-1)
++    sorted_w = torch.stack(weights).view(heads, -1).gather(1, order)
++    tokens = order // 8
++    counts = torch.zeros(heads, routing.shape[1], dtype=torch.int32, device=src.device)
++    counts.scatter_add_(1, flat, torch.ones_like(flat, dtype=torch.int32))
++    return list(zip(tokens, sorted_w, order, counts.tolist(), strict=True))
++
++
++def reduce_experts(rows, weights, order):
++    """Sum eight projections in a fixed expert order for each token, in FP32."""
++    count, dim = rows.shape
++    # order maps each sorted contribution to its original token and top-k slot.
++    # Invert that permutation, then sort each token's 8 positions by expert.
++    inverse = torch.empty(count, device=rows.device, dtype=torch.int32)
++    inverse.scatter_(0, order, torch.arange(count, device=rows.device, dtype=torch.int32))
++    pos = inverse.view(-1, 8).sort(-1).values
++    result = rows.new_empty(count // 8, dim)
++    _library().magi_reduce8(
++        rows, pos, weights, result, dim // 4, threads=(result.numel() // 4,), group_size=(256,)
++    )
++    return result
++
++
++def qk_rope(raw, q_scale, k_scale, angles, q, k):
++    """Use PyTorch's original FP32 row reduction, then fuse the elementwise work."""
++    n = len(raw)
++    if (
++        raw.shape != (n, 10240)
++        or q.shape != (n, 64, 128)
++        or k.shape != (n, 8, 128)
++        or not all(_valid_bf16(x) for x in (raw, q, k))
++        or q_scale.shape != (128,)
++        or k_scale.shape != (128,)
++        or angles.shape not in ((n, 96), (n, 128))
++        or any(
++            x.dtype != torch.float32 or not x.is_contiguous() or x.device != raw.device
++            for x in (q_scale, k_scale, angles)
++        )
++        or q.device != raw.device
++        or k.device != raw.device
++    ):
++        return False
++
++    # Keep query and key reductions separate. The reduction order for
++    # short sequences can change if we concatenate all 72 heads first.
++    if _MATCH_MOMENTS and n >= 64:
++        means = raw.new_empty((n, 72), dtype=torch.float32)
++        _library().magi_qk_moment(raw, means, threads=(n * 72 * 8,), group_size=(256,))
++        inverse = torch.rsqrt(means + 1.0e-6)
++    else:
++        q_sq = q.new_empty(q.shape, dtype=torch.float32)
++        k_sq = k.new_empty(k.shape, dtype=torch.float32)
++        _library().magi_qk_power(raw, q_sq, k_sq, threads=(n * 72 * 32,), group_size=(256,))
++        inverse = torch.cat(
++            (torch.rsqrt(q_sq.mean(-1) + 1.0e-6), torch.rsqrt(k_sq.mean(-1) + 1.0e-6)), dim=-1
++        )
++        del q_sq, k_sq
++    _library().magi_qk_rope(
++        raw,
++        inverse,
++        q_scale,
++        k_scale,
++        angles,
++        q,
++        k,
++        angles.shape[1] // 8,
++        threads=(n * 72 * 16,),
++        group_size=(256,),
++    )
++    return True
+diff --git a/backend/qwen_gguf.py b/backend/qwen_gguf.py
+index 980f058..1d023b2 100644
+--- a/backend/qwen_gguf.py
++++ b/backend/qwen_gguf.py
+@@ -5,6 +5,7 @@ The inverse transforms follow ggml-org/llama.cpp conversion/qwen.py
+ The GGUF token list is not used. MAGI's tokenizer and chat template are fixed.
+ """
+ 
++from contextlib import contextmanager
+ from pathlib import Path
+ 
+ import torch
+@@ -77,8 +78,8 @@ def _unpack(data, kind):
+     return (scale.unsqueeze(-1) * codes - minimum.unsqueeze(-1)).reshape(-1, 256)
+ 
+ 
+-def _decode(tensor, raw, shape, device):
+-    """Transfer only packed chunks for common CUDA formats. Other types use GGUF's reference decoder."""
++def _decode(tensor, raw, shape, device, *, source=None, staged=None):
++    """Transfer only packed chunks for common GPU formats. Use GGUF's decoder otherwise."""
+     import gguf
+ 
+     kind = tensor.tensor_type.name
+@@ -86,10 +87,31 @@ def _decode(tensor, raw, shape, device):
+     # Keep vector norms and A coefficients in float32 until the inverse transforms.
+     dtype = torch.float32 if len(shape) == 1 else torch.bfloat16
+     result = torch.empty(shape, dtype=dtype, device=device)
++    if (device.type == 'mps' and kind in _FAST and dtype == torch.bfloat16
++            and source is not None and raw.flags.c_contiguous and raw.nbytes <= 256 * 1024**2
++            and hasattr(torch.mps, '_host_alias_storage') and hasattr(torch.mps, 'compile_shader')):
++        # A merged QKV projection may be a slice of a larger GGUF tensor.
++        # Only read contiguous views within that tensor. Embedding rows are gathered separately.
++        delta = raw.ctypes.data - tensor.data.ctypes.data
++        if 0 <= delta and delta + raw.nbytes <= tensor.n_bytes:
++            from .metal_stream import read_gguf
++            from .mps import gguf_into
++            cached = staged.get(tensor.name) if staged else None
++            if cached is not None and cached.numel() == tensor.n_bytes:
++                packed = cached[delta:delta+raw.nbytes]
++            else:
++                packed = read_gguf(source, tensor.data_offset + delta, raw.nbytes, device)
++            if gguf_into(packed, kind, result):
++                return result
+     step = max(1, _CHUNK_ELEMENTS // shape[-1]) if len(shape) > 1 else shape[0]
+     for start in range(0, shape[0], step):
+         chunk = raw[start:start + step]
+         target = result[start:start + step]
++        if device.type == "mps" and kind in _FAST and dtype == torch.bfloat16:
++            from .mps import gguf_into
++            packed = torch.from_numpy(chunk.copy()).to(device)
++            if gguf_into(packed, kind, target):
++                continue
+         if device.type == "cuda" and kind in _FAST:
+             packed = torch.from_numpy(chunk.copy()).to(device)
+             target.copy_(_unpack(packed, kind).reshape(target.shape))
+@@ -129,6 +151,112 @@ def _restore(name, data, config):
+     return data.bfloat16().contiguous()
+ 
+ 
++def _tensor_reader(gguf):
++    """Use gguf's tensor index, omitting unused large tokenizer arrays.
++
++    MAGI-2 always uses its separate HF tokenizer. Keep scalar metadata,
++    architecture checks, alignment, tensor indexing and any unfamiliar data
++    with gguf. Only use this shortcut with the tested little-endian reader.
++    """
++    import struct
++    import sys
++    from importlib.metadata import PackageNotFoundError, version
++
++    base = gguf.GGUFReader
++    if sys.byteorder != "little" or not hasattr(base, "_get_field_parts"):
++        return base
++    try:
++        if version("gguf") != "0.19.0":
++            return base
++    except PackageNotFoundError:
++        return base
++
++    kind = gguf.GGUFValueType
++    fields = (b"tokenizer.ggml.tokens", b"tokenizer.ggml.merges",
++              b"tokenizer.ggml.scores", b"tokenizer.ggml.token_type")
++    markers = tuple(struct.pack("<Q", len(name)) + name for name in fields)
++
++    class TensorReader(base):
++        def _get_field_parts(self, orig_offs, raw_type):
++            if raw_type != kind.ARRAY or self.byte_order != "I":
++                return super()._get_field_parts(orig_offs, raw_type)
++            end = int(orig_offs) - 4
++            if not any(end >= len(tag) and self.data[end-len(tag):end].tobytes() == tag
++                       for tag in markers):
++                return super()._get_field_parts(orig_offs, raw_type)
++            data = self.data
++            cursor = int(orig_offs)
++            limit = len(data)
++            if cursor + 12 > limit:
++                raise ValueError("Truncated GGUF tokenizer array header")
++            tag, count = struct.unpack_from("<IQ", data, cursor)
++            cursor += 12
++            if tag == kind.STRING:
++                size_at = struct.Struct("<Q").unpack_from
++                if count > (limit - cursor) // 8:
++                    raise ValueError("Invalid GGUF tokenizer string count")
++                for _ in range(count):
++                    if cursor + 8 > limit:
++                        raise ValueError("Truncated GGUF token length")
++                    cursor += 8 + size_at(data, cursor)[0]
++                    if cursor > limit:
++                        raise ValueError("Truncated GGUF token")
++            elif tag in (kind.INT32, kind.UINT32, kind.FLOAT32):
++                cursor += 4 * count
++                if cursor > limit:
++                    raise ValueError("Truncated GGUF tokenizer values")
++            else:
++                return super()._get_field_parts(orig_offs, raw_type)
++            # Only the local weight reader consumes this index. No caller
++            # retrieves the tokenizer metadata fields via this object.
++            return cursor - int(orig_offs), [], [], [kind.ARRAY, kind(tag)]
++    return TensorReader
++
++
++def _stage_ranges(tensors, index):
++    """Bound each lookahead slot. Return full packed matrices, including merged QKV."""
++    from .metal_stream import _padding
++
++    prefix = f"blk.{index}."
++    mib = 1024**2
++    ranges = []
++    total = 0
++    for name, tensor in tensors.items():
++        if not (name.startswith(prefix) and tensor.tensor_type.name in _FAST
++                and len(tensor.shape) == 2 and tensor.data.flags.c_contiguous
++                and mib <= tensor.n_bytes <= 256 * mib and tensor.n_bytes == tensor.data.nbytes):
++            continue
++        length = int(tensor.n_bytes)
++        offset = int(tensor.data_offset)
++        pad = _padding(offset, length)
++        if offset < pad or total + length + pad > 320 * mib:
++            continue
++        ranges.append((name, offset - pad, pad, length + pad))
++        total += length + pad
++    return sorted(ranges, key=lambda span: -span[-1])
++
++
++def _queue_layer(weights, index, device, pool, stop):
++    """Stage directly into one layer's shared Metal buffers."""
++    from .metal_stream import _host_buffer, _read
++
++    items = _stage_ranges(weights.tensors, index)
++    raw = {name: torch.empty(size, device=device, dtype=torch.uint8)
++           for name, _, _, size in items}
++    if not raw:
++        return {}, []
++    # MPS can recycle these allocations from the previous layer. CPU
++    # writers must wait for all outstanding uses of those buffers.
++    torch.mps.synchronize()
++    futures = []
++    chunk = 32 * 1024**2
++    for name, start, pad, size in items:
++        buf = _host_buffer(raw[name])
++        for pos in range(0, size, chunk):
++            futures.append(pool.submit(_read, weights.path, start + pos, buf[pos:pos+chunk], stop))
++    return {name: raw[name][pad:] for name, _, pad, _ in items}, futures
++
++
+ class GGUFWeights:
+     def __init__(self, path, config):
+         try:
+@@ -137,7 +265,8 @@ class GGUFWeights:
+             raise RuntimeError("Install gguf>=0.19.0 in ComfyUI's Python environment to use GGUF text encoders.") from exc
+ 
+         path = Path(path)
+-        reader = gguf.GGUFReader(path, mode="r")
++        self.path = path
++        reader = _tensor_reader(gguf)(path, mode="r")
+         arch = reader.get_field("general.architecture")
+         if not arch or arch.contents() != "qwen35":
+             raise ValueError(f"Expected a Qwen3.5-27B language GGUF, got {path.name}")
+@@ -158,7 +287,46 @@ class GGUFWeights:
+         rows = embed.data[ids]
+         return _decode(embed, rows, (len(ids), self.config.hidden_size), device).unsqueeze(0)
+ 
+-    def layer(self, i, module, device):
++    @contextmanager
++    def layer_reader(self, device, count):
++        """One-block lookahead for Metal. Scope the reader and its buffers to this prompt."""
++        import threading
++        from concurrent.futures import ThreadPoolExecutor
++
++        if (torch.device(device).type != "mps" or count < 1 or not hasattr(self, "path")
++                or not hasattr(torch.mps, "_host_alias_storage") or not hasattr(torch.mps, "compile_shader")):
++            yield self.layer
++            return
++        from .apple_memory import vm_stats
++        initial = vm_stats()
++        if initial is None or initial[0] < 12 * 1024**3:
++            yield self.layer
++            return
++
++        stop = threading.Event()
++        with ThreadPoolExecutor(4, thread_name_prefix="magi-qwen") as pool:
++            pending = {}
++
++            def load(i, module, target):
++                if i not in pending:
++                    self.layer(i, module, target)
++                    return
++                current, jobs = pending.pop(i)
++                for job in jobs:
++                    job.result()
++                torch.mps.synchronize()
++                if i + 1 < count:
++                    pending[i + 1] = _queue_layer(self, i + 1, device, pool, stop)
++                self.layer(i, module, target, staged=current)
++
++            try:
++                pending[0] = _queue_layer(self, 0, device, pool, stop)
++                yield load
++            finally:
++                stop.set()
++        pending.clear()
++
++    def layer(self, i, module, device, *, staged=None):
+         state = {}
+         prefix = f"blk.{i}."
+         for key, parameter in module.state_dict().items():
+@@ -184,5 +352,7 @@ class GGUFWeights:
+                 raw = raw[-shape[0]:] if trailing else raw[:shape[0]]
+             elif actual != expected:
+                 raise ValueError(f"Unexpected shape for {tensor.name}: {actual}, expected {expected}")
+-            state[key] = _restore(name, _decode(tensor, raw, expected, device), self.config)
++            state[key] = _restore(name, _decode(tensor, raw, expected, device,
++                                                source=getattr(self, 'path', None),
++                                                staged=staged), self.config)
+         module.load_state_dict(state, strict=True, assign=True)
+diff --git a/backend/sampler.py b/backend/sampler.py
+index 6a8e237..c942815 100644
+--- a/backend/sampler.py
++++ b/backend/sampler.py
+@@ -3,6 +3,7 @@ from contextlib import closing
+ import hashlib
+ import logging
+ import math
++import sys
+ import time
+ from pathlib import Path
+ 
+@@ -16,7 +17,10 @@ log = logging.getLogger(__name__)
+ 
+ 
+ def _storage_bytes(path=Path("/proc/self/io")):
+-    """Linux bytes fetched from storage by the ComfyUI process, excluding page-cache hits."""
++    """Bytes fetched from storage by the ComfyUI process, excluding page-cache hits."""
++    if sys.platform == "darwin" and path == Path("/proc/self/io"):
++        from .apple_memory import disk_read_bytes
++        return disk_read_bytes()
+     try:
+         for line in path.read_text().splitlines():
+             if line.startswith("read_bytes:"):
+@@ -71,22 +75,26 @@ def sample(root, swap, text, width, height, seconds, fps, steps, seed, device,
+     layers = cfg.arch_config.num_layers
+     done = 0
+ 
+-    def advance():
++    def advance(count=1):
+         nonlocal done
+-        done += 1
++        done += count
+         progress(done, steps*layers)
+ 
+     args = (root, swap, device, advance, interrupt, cfg.arch_config)
+     scope = (session.open(*args, files=files) if session is not None
+              else closing(StreamingTransformer(*args, files=files)))
+     with scope as model:
++        if video.device.type == "mps" and hasattr(swap.mps_attention, "for_grid"):
++            model.clip_grid = grid
++        if swap.mps_reuse is not None and video.device.type == "mps":
++            model.clip_reuse = swap.mps_reuse(steps)
+         log.info("MAGI-2 sampling %d tokens, %d video latents and %d audio latents", seq.valid, t, a)
+         if model.cache and model.cache.frozen:
+             log.info("MAGI-2 reusing %.2f GiB of RAM and %.2f GiB of VRAM", *model.cache.used_gib())
+         else:
+             limits = model.cache.limits_gib() if model.cache else (0, 0)
+             log.info("MAGI-2 initial cache limits are %.2f GiB of RAM and %.2f GiB of VRAM", *limits)
+-        if swap.fast_grouped_mm:
++        if swap.fast_grouped_mm and video.device.type != "mps":
+             if grouped.triton is None:
+                 reason = "Triton is unavailable"
+             elif video.device.type != "cuda" or torch.cuda.get_device_capability(video.device)[0] < 8:
+diff --git a/backend/session.py b/backend/session.py
+index 6a20cf9..e020144 100644
+--- a/backend/session.py
++++ b/backend/session.py
+@@ -29,6 +29,11 @@ class WeightSession:
+             return 0, 0
+         return packed[0].used_gib()
+ 
++    def retained_limits(self, device):
++        if self._packed is not None and self._key[1] == device:
++            return self._key[0]
++        return None
++
+     @contextmanager
+     def open(self, root, swap, device, on_layer, interrupt, cfg, *, files):
+         # A session has a single owner at a time, including on cancellation.
+@@ -43,7 +48,8 @@ class WeightSession:
+                    tuple(map(_identity, files)))
+             if packed is not None and (
+                     key != self._key or (packed[0].ram_used and not _host_headroom())
+-                    or (packed[0].vram_used and _cuda_headroom(target) < 8 * _GIB)):
++                    or (packed[0].vram_used and target.type == "cuda" and _cuda_headroom(target) < 8 * _GIB)
++                    or (target.type == "mps" and _host_headroom() < 6 * _GIB)):
+                 packed = None
+             model = StreamingTransformer(root, swap, target, on_layer, interrupt, cfg, files=files)
+             try:
+diff --git a/backend/stream.py b/backend/stream.py
+index f4ac26e..034830e 100644
+--- a/backend/stream.py
++++ b/backend/stream.py
+@@ -1,6 +1,8 @@
+ """One-device MAGI-2 with mmap-backed blocks and bounded batches of routed experts."""
+ from __future__ import annotations
+ 
++from contextlib import closing
++from dataclasses import replace
+ from pathlib import Path
+ from types import SimpleNamespace
+ 
+@@ -55,6 +57,15 @@ def chunks(sizes, step):
+         start += size
+ 
+ 
++def _projection(x, weight, *, out=None):
++    """Run one bounded dense block. Only explicit MPS options supply a custom product."""
++    if not isinstance(weight, torch.Tensor):
++        return weight(x, out=out)
++    if out is not None:
++        return torch.mm(x, weight.T, out=out)
++    return F.linear(x, weight)
++
++
+ class Projector(torch.nn.Module):
+     def __init__(self, source, matrix):
+         super().__init__()
+@@ -62,18 +73,22 @@ class Projector(torch.nn.Module):
+         self.out_features = source.out_features
+         self.num_modality = source.num_modality
+ 
+-    def weight_for(self, kind, device):
++    def weight_for(self, kind, device, prepare=None):
+         d = self.out_features
+         i = kind if self.num_modality > 1 else 0
++        if prepare is not None and device.type == "mps":
++            result = prepare(self.matrix, i*d, (i+1)*d, device)
++            if result is not None:
++                return result
+         return self.matrix.materialize(i*d, (i+1)*d, device)
+ 
+-    def forward(self, x, step, *, rotated=False):
++    def forward(self, x, step, *, rotated=False, prepare=None):
+         # Split/merge projections have one weight across all modalities.
+-        weight = self.weight_for(0, x.device)
++        weight = self.weight_for(0, x.device, prepare)
+         out = x.new_empty(len(x), self.out_features)
+         need_rotate = self.matrix.rotated and not rotated
+         for src, dst in zip(x.split(step), out.split(step)):
+-            torch.mm(rotate(src) if need_rotate else src, weight.T, out=dst)
++            _projection(rotate(src) if need_rotate else src, weight, out=dst)
+         return out
+ 
+ 
+@@ -95,7 +110,8 @@ def _load(handle, module, prefix, device, cache=None):
+             setattr(obj, "source_" + attr, Matrix(handle, prefix + name, param.shape, cache))
+             delattr(obj, attr)
+             continue
+-        v = handle.get_tensor(prefix + name)
++        v = (cache.get(handle, prefix + name) if cache and torch.device(device).type == "mps"
++             else handle.get_tensor(prefix + name))
+         if v.dtype != param.dtype or v.shape != param.shape:
+             raise ValueError(f"Unexpected tensor {prefix}{name}, got {v.dtype} {list(v.shape)}")
+         # Only used while preparing a step. Keep the 480 MiB text projection
+@@ -113,16 +129,17 @@ def _ffn(x, gate_up, down, sizes, options, add_to=None, *, rotated=False):
+     result = torch.empty_like(x) if add_to is None else add_to
+     g, p = gate_up.matrix, down.matrix
+     need_rotate = g.rotated and not rotated
+-    fuse_int8_rot = p.fmt == "int8_tensorwise" and p.rotated and options.fast_grouped_mm
++    fuse_rot = p.fmt == "int8_tensorwise" and p.rotated and options.fast_grouped_mm
+     for i, (rows, dst) in enumerate(zip(x.split(sizes), result.split(sizes))):
+         if not len(rows):
+             continue
+-        n, d = gate_up.out_features, down.out_features
+-        left = g.materialize(i*n, (i+1)*n, x.device)
+-        right = p.materialize(i*d, (i+1)*d, x.device)
+-        for a, b in zip(rows.split(options.token_chunk), dst.split(options.token_chunk)):
+-            pair = F.linear(rotate(a) if need_rotate else a, left)
+-            if fuse_int8_rot:
++        prepare = options.mps_linear if len(rows) >= 512 else None
++        left = gate_up.weight_for(i, x.device, prepare)
++        right = down.weight_for(i, x.device, prepare)
++        step = (options.mps_projection_rows or options.token_chunk) if prepare else options.token_chunk
++        for a, b in zip(rows.split(step), dst.split(step)):
++            pair = _projection(rotate(a) if need_rotate else a, left)
++            if fuse_rot:
+                 projected = swiglu7_rotate(pair, fast=True)
+                 del pair
+             else:
+@@ -131,9 +148,9 @@ def _ffn(x, gate_up, down, sizes, options, add_to=None, *, rotated=False):
+                 projected = rotate(h) if p.rotated else h
+                 del h
+             if add_to is None:
+-                torch.mm(projected, right.T, out=b)
++                _projection(projected, right, out=b)
+             else:
+-                b.add_(torch.mm(projected, right.T))
++                b.add_(_projection(projected, right))
+             del projected
+         del left, right
+     return result
+@@ -165,15 +182,32 @@ def _experts(moe, x, options, interrupt, staging=None):
+ 
+ 
+ def _run_expert_batch(head, tokens, weights, begin, end, lengths, gs, ds, gate, down,
+-                      options, limit, acc):
++                      options, limit, acc, *, gather=False):
+     idx = tokens[begin:end]
+     fuse_gate = (gate.fmt == "int8_tensorwise" and options.fast_grouped_mm
+                  and can_use_int8_grouped_mm(head.device, gs))
+     fuse_down = (down.fmt == "int8_tensorwise" and options.fast_grouped_mm
+                  and can_use_int8_grouped_mm(head.device, ds))
+     fuse_rot = down.fmt == "int8_tensorwise" and down.rotated and options.fast_grouped_mm
+-    wg = None if fuse_gate else unpack(gate.fmt, gs)
+-    wd = None if fuse_down else unpack(down.fmt, ds)
++    project = project_glu = indexed_pair = None
++    if (options.mps_experts is not None and options.fast_grouped_mm and head.device.type == "mps"
++            and gate.fmt == down.fmt == "convrot_w4a4" and head.dtype == torch.bfloat16):
++        prepare, project = options.mps_experts[:2]
++        if len(options.mps_experts) >= 3 and down.rotated:
++            project_glu = options.mps_experts[2]
++            if (len(options.mps_experts) == 4 and gather and gate.rotated and head.shape[1] == 512
++                    and head.is_contiguous() and tokens.dtype == torch.int64 and tokens.is_contiguous()):
++                indexed_pair = options.mps_experts[3]
++            # Fused down activation does not need BF16 intermediate and
++            # rotation buffers. Amortize the grouped tail over more rows.
++            if limit >= 16384:
++                # Direct indexed input and output avoid the repeated BF16
++                # gather and second result copy. Bound the largest pair at 512 MiB.
++                limit = max(limit, 65536 if indexed_pair is not None else 32768)
++        wg, wd = prepare(*gs), prepare(*ds)
++    else:
++        wg = None if fuse_gate else unpack(gate.fmt, gs)
++        wd = None if fuse_down else unpack(down.fmt, ds)
+     for offset in range(0, len(idx), limit):
+         take = idx[offset:offset+limit]
+         size = lengths
+@@ -183,27 +217,42 @@ def _run_expert_batch(head, tokens, weights, begin, end, lengths, gs, ds, gate,
+                 size.append(max(0, min(cursor+n, offset+limit) - max(cursor, offset)))
+                 cursor += n
+         groups = prepare_groups(size)
++        if indexed_pair is not None:
++            indexed_pair(head, take, wg, wd, groups, acc[begin+offset:begin+offset+len(take)])
++            continue
+         inp = head.index_select(0, take)
+-        if fuse_gate:
++        if project is not None:
++            pair = project(inp, wg, groups)
++        elif fuse_gate:
+             pair = grouped_mm_int8(inp, gs[0], gs[1], groups, fast=True)
+         else:
+             pair = grouped_mm(inp, wg, groups, fast=options.fast_grouped_mm)
+         del inp
+-        if fuse_rot:
+-            args = swiglu7_rotate(pair, fast=True)
++        if project_glu is not None and pair.shape[-1] == 4096:
++            y = project_glu(pair, wd, groups)
+             del pair
+         else:
+-            hidden = swiglu7(pair, fast=options.fast_grouped_mm)
+-            del pair
+-            args = rotate(hidden) if down.rotated else hidden
+-            del hidden
+-        if fuse_down:
+-            y = grouped_mm_int8(args, ds[0], ds[1], groups, fast=True)
++            if fuse_rot:
++                args = swiglu7_rotate(pair, fast=True)
++                del pair
++            else:
++                hidden = swiglu7(pair, fast=options.fast_grouped_mm)
++                del pair
++                args = rotate(hidden) if down.rotated else hidden
++                del hidden
++            if project is not None:
++                y = project(args, wd, groups)
++            elif fuse_down:
++                y = grouped_mm_int8(args, ds[0], ds[1], groups, fast=True)
++            else:
++                y = grouped_mm(args, wd, groups, fast=options.fast_grouped_mm)
++            del args
++        if gather:
++            acc[begin+offset:begin+offset+len(take)].copy_(y)
+         else:
+-            y = grouped_mm(args, wd, groups, fast=options.fast_grouped_mm)
+-        scale = weights[begin+offset:begin+offset+len(take)]
+-        acc.index_add_(0, take, y.float().mul_(scale[:, None]))
+-        del args, y
++            scale = weights[begin+offset:begin+offset+len(take)]
++            acc.index_add_(0, take, y.float().mul_(scale[:, None]))
++        del y
+     del wg, wd
+ 
+ 
+@@ -213,20 +262,31 @@ def _heads(moe, options, interrupt, reader, src, out, routing, bias):
+     E, batch = moe.num_experts, options.experts_per_batch
+     gate, down = reader.gate, reader.down
+     limit = max(2048, options.token_chunk * 8)
++    gather = (src.device.type == "mps" and src.dtype == torch.bfloat16 and options.fast_grouped_mm
++              and moe.top_k == 8 and d % 4 == 0 and 0 < rows * d * 8 <= 2**29
++              and hasattr(torch.mps, "compile_shader"))
++    maps = None
++    if gather and (H, E, d) == (16, 256, 512) and rows <= 65536 and options.token_chunk >= 2048:
++        from .mps import route_heads
++        maps = route_heads(src, routing, bias, moe.route_scale)
+     for h in range(H):
+         interrupt()
+         head = src[:, h]
+-        scores = torch.sigmoid(F.linear(head.float(), routing[h]))
+-        ids = (scores + bias[h]).topk(moe.top_k, dim=-1).indices
+-        weights = F.normalize(scores.gather(1, ids), p=1, dim=-1, eps=1e-12) * moe.route_scale
+-        flat = ids.flatten()
+-        order = flat.argsort(stable=True)
+-        counts = torch.bincount(flat, minlength=E).tolist()
+-        tokens, weights = order // moe.top_k, weights.flatten()[order]
+-        del scores, flat, ids, order
++        if maps is not None:
++            tokens, weights, order, counts = maps[h]
++        else:
++            scores = torch.sigmoid(F.linear(head.float(), routing[h]))
++            ids = (scores + bias[h]).topk(moe.top_k, dim=-1).indices
++            weights = F.normalize(scores.gather(1, ids), p=1, dim=-1, eps=1e-12) * moe.route_scale
++            flat = ids.flatten()
++            order = flat.argsort(stable=True)
++            counts = torch.bincount(flat, minlength=E).tolist()
++            tokens, weights = order // moe.top_k, weights.flatten()[order]
++            del scores, flat, ids
+         if gate.rotated:
+             head = rotate(head)
+-        acc = torch.zeros(rows, d, device=src.device, dtype=torch.float32)
++        acc = (src.new_empty(rows * 8, d) if gather else
++               torch.zeros(rows, d, device=src.device, dtype=torch.float32))
+         spans = [(h*E+i, h*E+min(E, i+batch)) for i in range(0, E, batch) if any(counts[i:i+batch])]
+         begin = 0
+         # A small queue of CUDA events prevents an unbounded backlog of GPU staging buffers.
+@@ -237,13 +297,17 @@ def _heads(moe, options, interrupt, reader, src, out, routing, bias):
+             if len(events) >= 2:
+                 events.pop(0).synchronize()
+             _run_expert_batch(head, tokens, weights, begin, end, lengths, gs, ds, gate, down,
+-                              options, limit, acc)
++                              options, limit, acc, gather=gather)
+             if reader.pool is not None:
+                 events.append(torch.cuda.current_stream(src.device).record_event())
+             del gs, ds
+             begin = end
+-        out[:, h].copy_(acc)
+-        del acc, head
++        if gather:
++            from .mps import reduce_experts
++            out[:, h].copy_(reduce_experts(acc, weights, order))
++        else:
++            out[:, h].copy_(acc)
++        del acc, head, order
+     return out.flatten(1)
+ 
+ 
+@@ -321,11 +385,12 @@ def _heads_int8_high_vram(moe, options, interrupt, reader, src, out, routing, bi
+ 
+ def _mlp(module, x, ctx, options, interrupt, staging=None):
+     for sl, _, sizes in chunks(ctx.sizes, options.token_chunk):
+-        x[sl].copy_(module.pre_norm(x[sl], sizes))
++        x[sl].copy_(module.pre_norm(x[sl], sizes, fast=options.fast_grouped_mm))
+     if isinstance(module, m.MLP):
+         return _ffn(x, module.gate_up_proj, module.down_proj, ctx.sizes, options)
+     pre_rotated = all(
+-        p.matrix.fmt == "int8_tensorwise" and p.matrix.rotated
++        (p.matrix.fmt == "int8_tensorwise" or (x.device.type == "mps" and options.fast_grouped_mm
++                and p.matrix.fmt == "convrot_w4a4")) and p.matrix.rotated
+         for p in (module.split_linear, module.shared_gate_up_proj, module.modality_gate_up_proj)
+     )
+     if pre_rotated:
+@@ -333,7 +398,8 @@ def _mlp(module, x, ctx, options, interrupt, staging=None):
+             x[sl].copy_(rotate(x[sl]))
+     routed = _experts(module.moe_mlp, module.split_linear(x, options.token_chunk, rotated=pre_rotated),
+                       options, interrupt, staging=staging)
+-    routed = module.merge_linear(routed, options.token_chunk)
++    routed = module.merge_linear(routed, options.mps_projection_rows or options.token_chunk,
++                                 prepare=options.mps_linear)
+     shared = _ffn(x, module.shared_gate_up_proj, module.shared_down_proj, [len(x)], options,
+                   rotated=pre_rotated)
+     _ffn(x, module.modality_gate_up_proj, module.modality_down_proj, ctx.sizes, options,
+@@ -344,6 +410,12 @@ def _mlp(module, x, ctx, options, interrupt, staging=None):
+ def _attention(a, x, rope, ctx, options):
+     """Bound FP32 Q/K normalization, rotary and gate work to a slice of the sequence."""
+     H, G, D = a.num_heads_q, a.num_heads_kv, a.head_dim
++    in_order = (x.device.type == "mps" and options.fast_grouped_mm
++                and getattr(ctx, "identity_order", False))
++    fuse_qk = (in_order and (H, G, D) == (64, 8, 128)
++               and a.q_norm.eps == a.k_norm.eps == 1e-6 and rope.shape[-1] in (96, 128))
++    if fuse_qk:
++        from .mps import qk_rope
+     gates = x.new_empty((len(x), H), dtype=torch.float32)
+     q = x.new_empty((len(x), H, D))
+     k = x.new_empty((len(x), G, D))
+@@ -351,32 +423,54 @@ def _attention(a, x, rope, ctx, options):
+     # Construct Q/K/V directly in sequence order. Holding a second copy of
+     # every token's unnormalized QKV is expensive at 720p.
+     active = -1
+-    for sl, kind, sizes in chunks(ctx.sizes, options.token_chunk):
++    step = options.mps_projection_rows or options.token_chunk
++    for sl, kind, sizes in chunks(ctx.sizes, step):
+         idx = kind if a.linear_qkv.num_modality > 1 else 0
+         if idx != active:
+-            w = a.linear_qkv.weight_for(idx, x.device)
++            w = a.linear_qkv.weight_for(idx, x.device, options.mps_linear if idx == 0 else None)
+             active = idx
+-        rows = a.pre_norm(x[sl], sizes)
+-        gates[sl].copy_(a.linear_g(rows.float(), sizes).sigmoid_())
+-        raw = F.linear(rotate(rows) if a.linear_qkv.matrix.rotated else rows, w)
++        rows = a.pre_norm(x[sl], sizes, fast=options.fast_grouped_mm)
++        # MPS selects a different FP32 reduction for a short final GEMM.
++        # Preserve the original gate batches even for wide INT8 products.
++        if step > options.token_chunk and len(rows) > options.token_chunk:
++            for sub, _, parts in chunks(sizes, options.token_chunk):
++                gates[sl][sub].copy_(a.linear_g(rows[sub].float(), parts).sigmoid_())
++        else:
++            gates[sl].copy_(a.linear_g(rows.float(), sizes).sigmoid_())
++        raw = _projection(rotate(rows) if a.linear_qkv.matrix.rotated else rows, w)
+         qr, kr, vr = raw.split([a.q_size, a.kv_size, a.kv_size], dim=-1)
+-        pos = ctx.perm[sl]
++        pos = sl if in_order else ctx.perm[sl]
+         coord = rope[pos]
+-        q[pos] = m.apply_rope(a.q_norm(qr.reshape(-1, H, D), sizes), coord)
+-        k[pos] = m.apply_rope(a.k_norm(kr.reshape(-1, G, D), sizes), coord)
++        fused = False
++        if fuse_qk:
++            qs = a.q_norm.weight.view(-1, D)[kind if a.q_norm.num_modality > 1 else 0]
++            ks = a.k_norm.weight.view(-1, D)[kind if a.k_norm.num_modality > 1 else 0]
++            fused = qk_rope(raw, qs, ks, coord, q[sl], k[sl])
++        if not fused:
++            q[pos] = m.apply_rope(a.q_norm(qr.reshape(-1, H, D), sizes), coord)
++            k[pos] = m.apply_rope(a.k_norm(kr.reshape(-1, G, D), sizes), coord)
+         v[pos] = vr.reshape(-1, G, D)
+     del qr, kr, vr, raw, w, rows
+-    attended = m.attention_with_sinks(q, k, v, a.sinks, ctx.valid)
++    if options.mps_attention is not None and x.device.type == "mps":
++        attended = m.attention_with_sinks(q, k, v, a.sinks, ctx.valid, mps_attention=options.mps_attention)
++    else:
++        attended = m.attention_with_sinks(q, k, v, a.sinks, ctx.valid)
+     del q, k, v
+     # x is scratch owned by this branch. Reuse it for the output projection.
+     active = -1
+-    for sl, kind, _ in chunks(ctx.sizes, options.token_chunk):
++    for sl, kind, _ in chunks(ctx.sizes, step):
+         idx = kind if a.linear_proj.num_modality > 1 else 0
+         if idx != active:
+-            w = a.linear_proj.weight_for(idx, x.device)
++            w = a.linear_proj.weight_for(idx, x.device, options.mps_linear if idx == 0 else None)
+             active = idx
+-        part = attended[ctx.perm[sl]].float().mul_(gates[sl, :, None]).flatten(1).bfloat16()
+-        torch.mm(rotate(part) if a.linear_proj.matrix.rotated else part, w.T, out=x[sl])
++        pos = sl if in_order else ctx.perm[sl]
++        part = None
++        if in_order:
++            from .mps import apply_attention_gate
++            part = apply_attention_gate(attended[pos], gates[sl])
++        if part is None:
++            part = attended[pos].float().mul_(gates[sl, :, None]).flatten(1).bfloat16()
++        _projection(rotate(part) if a.linear_proj.matrix.rotated else part, w, out=x[sl])
+     return x
+ 
+ 
+@@ -384,23 +478,40 @@ def _attention(a, x, rope, ctx, options):
+ def run_layer(path, i, hidden, rope, ctx, cfg, options=Swap(), interrupt=lambda: None, cache=None,
+               *, staging=None):
+     """Update a contiguous, modality-sorted hidden state in place."""
++    if hidden.device.type == "mps" and hasattr(options.mps_attention, "for_grid"):
++        # A cached model can render several resolutions. Bind the independent
++        # clip context to this layer only. Never change the loader's Swap.
++        provider = options.mps_attention.for_grid(
++            getattr(ctx, "clip_grid", None), ctx.sizes, ctx.valid, ctx.identity_order, i)
++        options = replace(options, mps_attention=provider)
+     with safe_open(path, framework="pt", device="cpu") as f:
+         with torch.device("meta"):
+             layer = m.TransformerLayer(cfg, i)
+         _load(f, layer, f"block.layers.{i}.", hidden.device, cache)
+         s = hidden.view(len(hidden), layer.n, -1)
++        # Normalize the tiny 4x4 residual matrices together. Keep the much
++        # larger stream projections in their original bounded chunks.
++        batch_residual = hidden.device.type == "mps" and options.fast_grouped_mm and layer.n == 4
++        if batch_residual:
++            from .mps import finish_residual, sinkhorn4
+         for is_attn, branch in ((True, layer.mhc_attn), (False, layer.mhc_mlp)):
+             interrupt()
+             x = hidden.new_empty((len(s), cfg.hidden_size))
+             post = hidden.new_empty(len(s), layer.n)
+-            res = hidden.new_empty(len(s), layer.n, layer.n)
++            res = hidden.new_empty((len(s), layer.n, layer.n),
++                                   dtype=torch.float32 if batch_residual else hidden.dtype)
+             for sl, _, sizes in chunks(ctx.sizes, options.token_chunk):
+-                post[sl], res[sl], x[sl] = branch.pre(s[sl], SimpleNamespace(sizes=sizes))
++                post[sl], res[sl], x[sl] = branch.pre(s[sl], SimpleNamespace(sizes=sizes), defer=batch_residual)
++            if batch_residual:
++                normalized = sinkhorn4(res, branch.SINKHORN_ITERS, branch.EPS)
++                res = (normalized if normalized is not None else branch.normalize_residual(res)).to(hidden.dtype)
++                del normalized
+             out = (_attention(layer.attention, x, rope, ctx, options) if is_attn
+                    else _mlp(layer.mlp, x, ctx, options, interrupt, staging=staging))
+             del x
+             for sl, _, _ in chunks(ctx.sizes, options.token_chunk):
+-                s[sl].copy_(branch.post(s[sl], out[sl], post[sl], res[sl]))
++                if not batch_residual or not finish_residual(s[sl], out[sl], post[sl], res[sl]):
++                    s[sl].copy_(branch.post(s[sl], out[sl], post[sl], res[sl]))
+             del out, res, post
+     return hidden
+ 
+@@ -418,6 +529,9 @@ class StreamingTransformer:
+         self._device = torch.device(device)
+         self._staging = PinnedStaging() if (options.prefetch and self._device.type == "cuda") else None
+         self._disk_plan = None
++        self._metal_pressure = None
++        self.clip_reuse = None
++        self.clip_grid = None
+         with safe_open(self.files[0], framework="pt", device="cpu") as f:
+             with torch.device("meta"):
+                 pre, post = m.PreAdapter(self.cfg), m.PostAdapter(self.cfg)
+@@ -425,14 +539,59 @@ class StreamingTransformer:
+             self.post = _load(f, post, "post_adapter.", device)
+ 
+     def close(self):
++        self.clip_reuse = None
++        self.clip_grid = None
+         if self._staging is not None:
+             self._staging.clear()
+             self._staging = None
+ 
+     def _run_layers(self, hidden, rope, ctx):
+         layer_files = self.files[1:]
+-        warm_enabled = self.options.prefetch and hidden.is_cuda and supports_readahead()
+-        workers = readahead_workers(hidden.device, self.cache) if warm_enabled else 1
++        metal = hidden.device.type == "mps"
++        if metal and self.options.prefetch:
++            from .metal_stream import MetalStream, PressureMonitor
++            if self._disk_plan is None:
++                self._disk_plan = MetalStream.create(layer_files, self.cache)
++            if isinstance(self._disk_plan, MetalStream):
++                # Track pressure across all steps in this clip, independently
++                # of the loader cache that may survive between prompts.
++                if self._metal_pressure is None:
++                    self._metal_pressure = PressureMonitor()
++                state = self.clip_reuse
++                start = 0
++                if state is not None:
++                    banks = self._disk_plan.banks
++                    if len(banks) != 40 or any(banks[:2] + banks[38:]) or not all(banks[2:38]):
++                        raise ValueError("Metal residual reuse requires the full MAGI-2 INT4 layer layout")
++                    if state.start():
++                        # Decide before the reader submits any bulk I/O. Both
++                        # leading layers and both tail layers are dense.
++                        for i in range(2):
++                            self.interrupt()
++                            run_layer(layer_files[i], i, hidden, rope, ctx, self.cfg, self.options,
++                                      self.interrupt, self.cache, staging=self._staging)
++                            self.on_layer()
++                        start = 2
++                        if state.apply(hidden, ctx.sizes):
++                            self.on_layer(36)
++                            start = 38
++                short_clip = len(hidden) <= 20000 and self.options.mps_experts is not None
++                iterator = self._disk_plan.layers(self.cache, self.interrupt, pressure=self._metal_pressure,
++                                                  start_layer=start, short_clip=short_clip)
++                with closing(iterator) as layers:
++                    for i, file, cache in layers:
++                        if state is not None and i == 2:
++                            state.capture(hidden, ctx.sizes)
++                        if state is not None and i == 38 and start != 38:
++                            state.finish(hidden)
++                        run_layer(file, i, hidden, rope, ctx, self.cfg, self.options,
++                                  self.interrupt, cache, staging=self._staging)
++                        self.on_layer()
++                return
++        if metal and self.clip_reuse is not None:
++            raise RuntimeError("Enable MAGI-2 prefetch with a suitable Metal cache to allow residual reuse.")
++        warm_enabled = self.options.prefetch and (metal or (hidden.is_cuda and supports_readahead()))
++        workers = (4 if metal else readahead_workers(hidden.device, self.cache)) if warm_enabled else 1
+         if self._disk_plan is None:
+             step_ranges = [uncached_file_ranges(f) for f in layer_files] if warm_enabled else [[] for _ in layer_files]
+             step_bytes = [sum(b - a for a, b in r) for r in step_ranges]
+@@ -485,6 +644,7 @@ class StreamingTransformer:
+     @torch.inference_mode()
+     def __call__(self, x, text, coords, modality, time_features, valid):
+         ctx = m.ForwardContext(modality, valid)
++        ctx.clip_grid = getattr(self, "clip_grid", None)
+         rope = self.pre.rope(coords)
+         size = self.options.token_chunk
+         hidden = x.new_empty(len(x), self.pre.width, dtype=torch.bfloat16)
+@@ -508,6 +668,6 @@ class StreamingTransformer:
+             if kind == m.TEXT:
+                 continue
+             linear = self.post.final_linear_video if kind == m.VIDEO else self.post.final_linear_audio
+-            normed = m.rms_norm(hidden[sl], None, [], 1e-6, torch.float32)
++            normed = m.rms_norm(hidden[sl], None, [], 1e-6, torch.float32, fast=self.options.fast_grouped_mm)
+             out[ctx.perm[sl], :linear.out_features] = linear(normed).to(out.dtype)
+         return out
+diff --git a/backend/text.py b/backend/text.py
+index 8212360..1ab5eec 100644
+--- a/backend/text.py
++++ b/backend/text.py
+@@ -14,6 +14,7 @@ from __future__ import annotations
+ import json
+ import logging
+ from collections import defaultdict
++from contextlib import nullcontext
+ from functools import partial
+ from pathlib import Path
+ 
+@@ -114,7 +115,7 @@ def _stream(config, weights, token_ids, start, device, interrupt, feature_layer=
+ 
+     def load(index, layer, args):
+         interrupt()
+-        weights.layer(index, layer, device)
++        load_layer(index, layer, device)
+         if progress:
+             progress(index + 1, feature_layer + 1)
+ 
+@@ -134,11 +135,14 @@ def _stream(config, weights, token_ids, start, device, interrupt, feature_layer=
+         for i, layer in enumerate(model.layers):
+             layer.register_forward_pre_hook(partial(load, i))
+             layer.register_forward_hook(release, always_call=True)
+-        hidden = model(
+-            inputs_embeds=weights.embeddings(token_ids, device),
+-            attention_mask=torch.ones_like(token_ids, device=device),
+-            use_cache=False, return_dict=True,
+-        ).last_hidden_state
++        reader = (weights.layer_reader(device, len(model.layers)) if hasattr(weights, "layer_reader")
++                  else nullcontext(weights.layer))
++        with reader as load_layer:
++            hidden = model(
++                inputs_embeds=weights.embeddings(token_ids, device),
++                attention_mask=torch.ones_like(token_ids, device=device),
++                use_cache=False, return_dict=True,
++            ).last_hidden_state
+         feature = hidden[0, start:].to(device="cpu", dtype=torch.bfloat16, copy=True)
+         if not torch.isfinite(feature).all():
+             raise ValueError("Qwen3.5-27B returned nonfinite MAGI-2 text features")
+diff --git a/backend/turbo_vaed.py b/backend/turbo_vaed.py
+index d9f4509..3d70e66 100644
+--- a/backend/turbo_vaed.py
++++ b/backend/turbo_vaed.py
+@@ -96,7 +96,9 @@ class _Residual(nn.Module):
+ 
+     def forward(self, x):
+         h = self.conv1(self.activation(_norm(x)))
+-        h = self.conv2(F.silu(_norm(h), inplace=True))
++        # Drop the old activation before the next temporal padding allocation.
++        h = F.silu(_norm(h), inplace=True)
++        h = self.conv2(h)
+         if self.conv_shortcut is not None:
+             x = self.conv_shortcut(_norm(x, self.eps))
+         return h.add_(x)
+@@ -138,6 +140,11 @@ class _Block(nn.Module):
+             x = self.conv_in(x)
+         for up in self.upsamplers:
+             x = up(x, first)
++        if x.device.type == "mps":
++            # Do not keep the first upsampled window alive through the stack.
++            for layer in self.resnets:
++                x = layer(x)
++            return x
+         return self.resnets(x)
+ 
+ 
+@@ -163,12 +170,18 @@ class TurboDecoder(nn.Module):
+                                          config["resnet_norm_eps"]))
+             cin = c
+         self.conv_out = _Conv(cin, 12)
++        self.reclaim_mps = False
+ 
+     def forward(self, z, first):
+         x = self.mid_block(self.conv_in(z), first)
+-        for block in self.up_blocks:
++        for i, block in enumerate(self.up_blocks):
++            if self.reclaim_mps and i >= 2 and x.device.type == "mps":
++                # The two largest levels need distinct buffer sizes. Return
++                # unused buffers while the sampler keeps its packed weights.
++                torch.mps.empty_cache()
+             x = block(x, first)
+-        x = self.conv_out(F.silu(_norm(x), inplace=True))
++        x = F.silu(_norm(x), inplace=True)
++        x = self.conv_out(x)
+         return rearrange(x, "b (c r q) t h w -> b c t (h q) (w r)", r=2, q=2)
+ 
+     def windows(self, latent):
+diff --git a/backend/unpack.py b/backend/unpack.py
+index 7483268..a4c74d6 100644
+--- a/backend/unpack.py
++++ b/backend/unpack.py
+@@ -1,4 +1,4 @@
+-"""One-pass CUDA weight decoding. The inputs stay in the stored ConvRot basis.
++"""One-pass CUDA and Metal weight decoding. The inputs stay in the stored ConvRot basis.
+ 
+ No persistent GPU tables and no expanded integer or floating-point buffers.
+ Unsupported devices or tensor layouts are handled by the caller's PyTorch path.
+@@ -7,6 +7,8 @@ import logging
+ 
+ import torch
+ 
++from . import mps
++
+ try:
+     import triton
+     import triton.language as tl
+@@ -96,6 +98,8 @@ def _arguments(fmt, data):
+ def fast_unpack(fmt, data):
+     """Return one contiguous BF16 tensor or None to request portable decoding."""
+     q = data[0]
++    if q.device.type == "mps" and fmt == "convrot_w4a4" and len(data) == 2:
++        return mps.unpack_int4(q, data[1])
+     if (triton is None or not q.is_cuda or torch.version.hip or q.ndim not in (2, 3)
+             or (q.device, fmt) in _failed or not 0 < q.numel() < 2**30
+             or q.shape[-1] % 32 or q.numel() % 1024
+diff --git a/backend/weights.py b/backend/weights.py
+index 8fff0f0..da15a97 100644
+--- a/backend/weights.py
++++ b/backend/weights.py
+@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
+ from dataclasses import dataclass
+ from functools import lru_cache
+ from pathlib import Path
++from typing import Callable
+ 
+ import torch
+ from safetensors import safe_open
+@@ -57,6 +58,11 @@ def _container_available(root=Path("/sys/fs/cgroup"), *, for_readahead=False):
+ def _available_ram(*, for_readahead=False):
+     import psutil
+     available = psutil.virtual_memory().available
++    if sys.platform == "darwin":
++        from .apple_memory import vm_stats
++        stats = vm_stats()
++        if stats is not None:
++            available = min(available, stats[0])
+     pod = _container_available(for_readahead=for_readahead)
+     return min(available, pod) if pod is not None else available
+ 
+@@ -111,12 +117,24 @@ class Swap:
+     fast_grouped_mm: bool = True
+     ram_cache_gb: int = 0
+     vram_cache_gb: int = 0
++    # Optional per-loader attention provider. No global interception of SDPA.
++    mps_attention: Callable | None = None
++    # Optional INT4 expert hooks: prepare, project, fused down, direct indexed pair.
++    mps_experts: tuple[Callable, ...] | None = None
++    # Factory only. Actual residual tensors belong to a single sampling job.
++    mps_reuse: Callable | None = None
++    mps_linear: Callable | None = None
++    # Planner-only cap for opt-in dense INT8 projections. Residual and router
++    # chunks remain bounded separately on unified memory.
++    mps_projection_rows: int = 0
+ 
+     def __post_init__(self):
+         if min(self.ram_cache_gb, self.vram_cache_gb) < 0:
+             raise ValueError("Cache sizes cannot be negative")
+         if not 1 <= self.experts_per_batch <= 128 or self.token_chunk < 1:
+             raise ValueError("Invalid expert batch or token chunk size")
++        if not 0 <= self.mps_projection_rows <= 8192:
++            raise ValueError("Invalid Metal projection length")
+ 
+ 
+ def inspect_checkpoint(root, layers=40):
+@@ -215,6 +233,8 @@ class HostCache:
+         self.remaining = int(budget_gb * _GIB)
+         self.device = torch.device(device)
+         self.vram_remaining = 0
++        if vram_gb and self.device.type == "mps":
++            self.vram_remaining = int(max(0, min(vram_gb * _GIB, _host_headroom())))
+         if vram_gb and self.device.type == "cuda":
+             headroom = _cuda_headroom(self.device) - 8 * _GIB
+             self.vram_remaining = int(max(0, min(vram_gb * _GIB, headroom)))
+@@ -237,6 +257,11 @@ class HostCache:
+         value = handle.get_tensor(key)
+         if self.frozen or value.nbytes < _MIN_CACHE_BYTES:
+             return value
++        if self.device.type == "mps" and _host_headroom() < value.nbytes + 6 * _GIB:
++            logging.getLogger(__name__).warning("Stopping MAGI-2 cache growth to preserve unified memory")
++            self.remaining = self.vram_remaining = 0
++            self.frozen = True
++            return value
+         if value.nbytes <= self.vram_remaining:
+             try:
+                 self.tensors[key] = value.to(self.device)
+diff --git a/nodes.py b/nodes.py
+index bbaa4d8..4718bea 100644
+--- a/nodes.py
++++ b/nodes.py
+@@ -139,6 +139,15 @@ def _prepare(gib):
+     return device, mm.throw_exception_if_processing_interrupted
+ 
+ 
++def _release_mps(device):
++    # Both sampler and decoder hand CPU results to ComfyUI. Return their
++    # temporary buffers to macOS. Explicitly retained packed tensors stay live.
++    if getattr(device, "type", None) == "mps":
++        import torch
++        torch.mps.synchronize()
++        torch.mps.empty_cache()
++
++
+ def _dimensions():
+     return {
+         "width": ("INT", {"default": 640, "min": 64, "max": 2048, "step": 16}),
+@@ -161,14 +170,14 @@ class MAGI2BlockSwap:
+             "token_chunk": ("INT", {"default": 0, "min": 0, "max": 16384, "step": 32,
+                 "tooltip": "Zero selects a chunk size automatically. A positive value caps rows processed together."}),
+             "prefetch": ("BOOLEAN", {"default": True,
+-                "tooltip": "Read the next batch into pinned host memory during GPU work. Disable to save RAM."}),
++                "tooltip": "Read ahead during GPU work. On Apple silicon this warms the next uncached shard."}),
+             "fast_grouped_mm": ("BOOLEAN", {"default": True,
+                 "tooltip": "Use grouped expert multiplication when supported. Disable to force the PyTorch fallback."}),
+         }, "optional": {
+             "ram_cache_gb": ("INT", {"default": -1, "min": -1, "max": 512, "step": 1,
+                 "tooltip": "−1 selects a RAM budget automatically. Zero uses only the OS file cache. Positive values set an upper bound in GiB."}),
+             "vram_cache_gb": ("INT", {"default": -1, "min": -1, "max": 256, "step": 1,
+-                "tooltip": "−1 selects a VRAM budget automatically and skips caching on small GPUs. Zero disables caching. Positive values are limits in GiB."}),
++                "tooltip": "−1 selects a GPU cache budget automatically. On Apple silicon Metal and RAM caches share one limit. Zero disables the GPU cache."}),
+         }}
+ 
+     def settings(self, experts_per_batch, token_chunk, prefetch, fast_grouped_mm, ram_cache_gb=0, vram_cache_gb=0):
+@@ -311,10 +320,13 @@ class MAGI2Sampler:
+         device, interrupt = _prepare(activation_reserve(tokens))
+         swap = plan_clip(swap, tokens, device, session)
+         bar = ProgressBar(40 * steps)
+-        video, audio = sample(
+-            root, swap, text, width, height, seconds, fps, steps, seed, device,
+-            first_frame=first_frame, progress=bar.update_absolute, interrupt=interrupt, files=files, session=session,
+-        )
++        try:
++            video, audio = sample(
++                root, swap, text, width, height, seconds, fps, steps, seed, device,
++                first_frame=first_frame, progress=bar.update_absolute, interrupt=interrupt, files=files, session=session,
++            )
++        finally:
++            _release_mps(device)
+         return ((video, audio, float(fps), root / "audio_latent_stats.safetensors"),)
+ 
+ 
+@@ -351,10 +363,13 @@ class MAGI2Decode:
+         audio_path = _path("audio_decoder", audio_decoder)
+         device, interrupt = _prepare(4)
+         bar = ProgressBar(1)
+-        frames = decode_video(video_path, video, fps, device, tile_size=tile_size, interrupt=interrupt,
+-                              progress=bar.update_absolute)
+-        interrupt()
+-        sound = decode_audio(audio_path, stats, audio, device, interrupt=interrupt)
++        try:
++            frames = decode_video(video_path, video, fps, device, tile_size=tile_size, interrupt=interrupt,
++                                  progress=bar.update_absolute)
++            interrupt()
++            sound = decode_audio(audio_path, stats, audio, device, interrupt=interrupt)
++        finally:
++            _release_mps(device)
+         bar.update(1)
+         # The latent audio grid covers a whole number of 1024-sample windows.
+         length = round(len(frames) * sound["sample_rate"] / fps)
+diff --git a/tests/test_mps.py b/tests/test_mps.py
+new file mode 100644
+index 0000000..a6f89eb
+--- /dev/null
++++ b/tests/test_mps.py
+@@ -0,0 +1,788 @@
++"""Offline checks for unified caching, packed weight I/O and Metal math."""
++
++import tempfile
++import threading
++import unittest
++from pathlib import Path
++from unittest.mock import patch
++
++import torch
++from backend import attention, grouped, memory, metal_stream, mps, unpack, weights
++
++G = 1024**3
++
++
++class PlannerTests(unittest.TestCase):
++    def test_video_tiles_account_for_retained_weights(self):
++        for system, metal in ((220, 60), (60, 220), (60, 60)):
++            with (
++                patch.object(memory, "_available_ram", return_value=system * G),
++                patch.object(memory, "_metal_headroom", return_value=metal * G),
++            ):
++                self.assertEqual(memory.mps_decode_size(848, 480, 848, 65), 848)
++                self.assertEqual(memory.mps_decode_size(1280, 720, 512, 65), 512)
++                tile = memory.mps_decode_size(1280, 720, 1280, 65)
++                self.assertGreaterEqual(tile, 512)
++                self.assertLess(tile, 720)
++                self.assertEqual(tile % 16, 0)
++        with (
++            patch.object(memory, "_available_ram", return_value=210 * G),
++            patch.object(memory, "_metal_headroom", return_value=210 * G),
++        ):
++            self.assertEqual(memory.mps_decode_size(1280, 720, 1280, 65), 1280)
++
++    def test_full_frame_reclaim_limits(self):
++        tested = "d0f2af8b66b20da4baa50644c0cd3f887a2eae2e"
++
++        def plan(system, metal, *, version=tested, size=896, frames=65, width=896):
++            with (
++                patch.object(memory, "_available_ram", return_value=system * G),
++                patch.object(memory, "_metal_headroom", return_value=metal * G),
++                patch.object(torch.version, "git_version", version),
++            ):
++                return memory.mps_decode_plan(width, 512, size, frames)
++
++        for system, metal in ((39, 200), (200, 39), (41, 41)):
++            self.assertEqual(plan(system, metal), (896, True))
++        self.assertEqual(plan(80, 80), (896, False))
++        self.assertEqual(plan(41, 41, size=448), (448, False))
++        with (
++            patch.object(memory, "_available_ram", return_value=41 * G),
++            patch.object(memory, "_metal_headroom", return_value=41 * G),
++            patch.object(torch.version, "git_version", tested),
++        ):
++            self.assertLess(memory.mps_decode_size(896, 512, 896, 65), 896)
++        for tile, release in (
++            plan(40, 38), plan(38, 40), plan(41, 41, version="other"),
++            plan(41, 41, width=880), plan(41, 41, frames=129),
++        ):
++            self.assertLess(tile, 880)
++            self.assertEqual(tile % 16, 0)
++            self.assertFalse(release)
++
++    def test_decoder_uses_selected_reclamation_policy(self):
++        from backend import media, turbo_vaed
++
++        with (
++            patch.object(turbo_vaed, "load_decoder") as model,
++            patch.object(memory, "mps_decode_plan", return_value=(896, True)),
++            patch.object(media, "_render", return_value=7) as render,
++        ):
++            video = torch.empty(48, 17, 32, 56)
++            self.assertEqual(media.decode_video(".", video, 12.5, "mps", tile_size=0), 7)
++            self.assertIs(model.return_value.reclaim_mps, True)
++            self.assertEqual(len(render.call_args.args[6]), 1)
++
++    def test_decoder_retries_only_metal_oom(self):
++        from backend import media, turbo_vaed
++
++        with (
++            patch.object(turbo_vaed, "load_decoder"),
++            patch.object(memory, "mps_decode_plan", return_value=(256, True)),
++            patch.object(torch.mps, "empty_cache") as empty,
++            patch.object(
++                media, "_render", side_effect=[RuntimeError("MPS backend out of memory"), 7]
++            ) as render,
++        ):
++            video = torch.empty(48, 2, 8, 16)
++            self.assertEqual(media.decode_video(".", video, 12.5, "mps"), 7)
++            empty.assert_called_once()
++            self.assertIs(render.call_args_list[1].args[0].reclaim_mps, False)
++            self.assertEqual(len(render.call_args_list[1].args[6]), 3)
++            render.side_effect = RuntimeError("bad video")
++            with self.assertRaisesRegex(RuntimeError, "bad video"):
++                media.decode_video(".", video, 12.5, "mps")
++            empty.assert_called_once()
++
++    def test_independent_int8_projection_budget(self):
++        from dataclasses import replace
++
++        swap = memory.requested_limits(64, 8192, ram=0, vram=156)
++        self.assertEqual(memory.fit_mps_limits(swap, 30865, 220, 216).mps_projection_rows, 0)
++        requested = replace(swap, mps_linear=object())
++        plan = memory.fit_mps_limits(requested, 30865, 220, 216)
++        self.assertEqual((plan.token_chunk, plan.mps_projection_rows), (2048, 8192))
++        for n, available, metal in [(61552, 220, 216), (30865, 144, 216), (30865, 220, 180)]:
++            self.assertEqual(memory.fit_mps_limits(requested, n, available, metal).mps_projection_rows, 0)
++        small = replace(requested, token_chunk=1024)
++        plan = memory.fit_mps_limits(small, 30865, 220, 216)
++        self.assertEqual((plan.token_chunk, plan.mps_projection_rows), (1024, 0))
++        with self.assertRaises(ValueError):
++            replace(requested, mps_projection_rows=8193)
++
++    def test_one_unified_budget(self):
++        for available in (4, 12, 24, 48, 96, 164, 220):
++            for metal in (8, 24, 100, 215):
++                config = memory.fit_mps_limits(memory.requested_limits(), 27500, available, metal)
++                self.assertLessEqual(config.vram_cache_gb, max(0, metal - 14))
++                self.assertLessEqual(config.ram_cache_gb + config.vram_cache_gb, max(0, available - 20))
++                self.assertLessEqual(config.experts_per_batch, 64)
++                self.assertLessEqual(config.token_chunk, 2048)
++        manual = memory.requested_limits(12, 768, False, False, 0, 0)
++        self.assertEqual(memory.fit_mps_limits(manual, 27500, 221, 215), manual)
++        capped = memory.requested_limits(ram=13, vram=91)
++        self.assertEqual(memory.fit_mps_limits(capped, 27500, 221, 215).ram_cache_gb, 13)
++        normal = memory.fit_mps_limits(capped, 27500, 221, 215, free_gib=107)
++        self.assertEqual(normal.ram_cache_gb, 0)
++        self.assertLess(normal.vram_cache_gb, 91)
++        auto = memory.requested_limits(ram=0)
++        for free in (0, 40, 100, 160, 220):
++            budget = memory.fit_mps_limits(auto, 27500, 220, 215, free_gib=free, direct=True)
++            self.assertLessEqual(budget.vram_cache_gb, 162)
++            self.assertLessEqual(budget.vram_cache_gb, free + 0.7 * (220 - free) - 34)
++
++    def test_spread_fixed_residents(self):
++        B = metal_stream.Bank
++        pairs = [(B(f"d{i}", 0, 2 * G, ()), B(f"g{i}", 2 * G, 4 * G, ())) for i in range(36)]
++        self.assertEqual(metal_stream.resident_keys([], G), set())
++        for gib in range(231):
++            keep = metal_stream.resident_keys(pairs, gib * G)
++            used = [sum(b.size for b in pair if b.key in keep) for pair in pairs]
++            self.assertEqual(sum(used), min(216, gib // 2 * 2) * G)
++            self.assertLessEqual(max(used) - min(used), 2 * G)
++            self.assertEqual(keep, metal_stream.resident_keys(pairs, gib * G))
++
++    def test_reclaimable_down_only_and_capped(self):
++        B = metal_stream.Bank
++        pairs = [(B(f"d{i}", 0, 2 * G, ()), B(f"g{i}", 2 * G, 4 * G, ())) for i in range(36)]
++        self.assertEqual(metal_stream.reclaimable_keys([], set(), 8), set())
++        keep = {"d0", "d10", "d35"}
++        for size in (-3, 0, 1, 2, 7, 8, 15, 16, 21, 22, 23, 200):
++            eligible = metal_stream.reclaimable_keys(pairs, keep, size)
++            self.assertEqual(len(eligible), min(11, max(0, size // 2)))
++            self.assertFalse(eligible & keep)
++            self.assertTrue(all(k.startswith("d") for k in eligible))
++        keep.update(f"d{i}" for i in range(35))
++        self.assertEqual(metal_stream.reclaimable_keys(pairs, keep, 16), set())
++
++    def test_reclaimable_cap_on_cold_and_warm_jobs(self):
++        for free, retained, limit in ((31, 160, 0), (40, 120, 16), (210, 0, 16),
++                                     (220, 0, 22), (54, 159, 22)):
++            with patch.object(metal_stream, "vm_stats", return_value=(free * G, 0, 0)):
++                self.assertEqual(metal_stream.file_cache_limit(retained * G), limit)
++                self.assertEqual(metal_stream.file_cache_limit(retained * G, "500"), limit)
++                self.assertEqual(metal_stream.file_cache_limit(retained * G, "0"), 0)
++                self.assertEqual(metal_stream.file_cache_limit(retained * G, "8"), min(8, limit))
++        with patch.object(metal_stream, "vm_stats", return_value=None):
++            self.assertEqual(metal_stream.file_cache_limit(0), 0)
++
++    def test_reclaimable_disabled_before_retiring_weights(self):
++        for low in (None, (28 * G, 0, 0), (40 * G, G // 2 + 1, 0), (52 * G, 0, 1)):
++            plenty = (60 * G, 0, 0)
++            with patch.object(metal_stream, "vm_stats", side_effect=[plenty, low, plenty]):
++                monitor = metal_stream.PressureMonitor()
++                self.assertTrue(monitor.allow_file_cache)
++                monitor.trim(None, [])
++                self.assertFalse(monitor.allow_file_cache)
++                monitor.trim(None, [])
++                self.assertFalse(monitor.allow_file_cache)
++
++    def test_file_cache_reduces_only_after_three_consecutive_low_hit_passes(self):
++        B = metal_stream.Bank
++        layers = [(B(f"d{i}", 0, 2 * G, ()), B(f"g{i}", 2 * G, 4 * G, ())) for i in range(36)]
++        candidates = metal_stream.reclaimable_keys(layers, set(), 22)
++        with patch.object(metal_stream, "vm_stats", return_value=(40 * G, 0, 0)):
++            guard = metal_stream.PressureMonitor()
++            guard.auto_cache = True
++            for hit in (8, 12, 16, 20, 11, 12):
++                guard.observe_reads(68 * G, 100 * G, (168 - hit) * G)
++                self.assertEqual(guard.file_ranges(candidates, layers), candidates)
++            self.assertEqual(guard.weak_passes, 2)
++            guard.observe_reads(68 * G, 0, 54 * G)
++            limited = guard.file_ranges(candidates, layers)
++            self.assertEqual(len(limited), 8)
++            self.assertTrue(limited < candidates)
++            guard.observe_reads(68 * G, 0, 46 * G)
++            self.assertEqual(guard.file_ranges(candidates, layers), limited)
++            # A different prompt may start with the unchanged warm set.
++            second = metal_stream.PressureMonitor()
++            self.assertEqual(second.file_ranges(candidates, layers), candidates)
++            guard.allow_file_cache = False
++            self.assertFalse(guard.file_ranges(candidates, layers))
++
++    def test_file_cache_invalid_samples_and_explicit_limit(self):
++        with patch.object(metal_stream, "vm_stats", return_value=(40 * G, 0, 0)):
++            guard = metal_stream.PressureMonitor()
++            guard.auto_cache = True
++            for invalid in ((None, 42), (10, None), (43, 42), (0, 70 * G)):
++                guard.observe_reads(68 * G, 0, 58 * G)
++                self.assertEqual(guard.weak_passes, 1)
++                guard.observe_reads(68 * G, *invalid)
++                self.assertEqual(guard.weak_passes, 0)
++            with patch.dict("os.environ", {"MAGI2_MAC_FILE_CACHE_GIB": "22"}):
++                fixed = metal_stream.PressureMonitor()
++                self.assertFalse(fixed.auto_cache)
++                for _ in range(5):
++                    fixed.observe_reads(68 * G, 0, 62 * G)
++                self.assertEqual(fixed.weak_passes, 0)
++
++    def test_retained_cache_needs_no_second_allocation(self):
++        from unittest.mock import Mock
++
++        session = Mock()
++        session.retained_gib.return_value = (0, 115.53)
++        previous = weights.Swap(64, 2048, True, True, 0, 116)
++        session.retained_limits.return_value = previous
++        with (
++            patch("backend.memory._available_ram", return_value=60 * G),
++            patch("backend.apple_memory.vm_stats", return_value=(G, 0, 0)),
++            patch("torch.mps.recommended_max_memory", return_value=243 * G),
++            patch("torch.mps.driver_allocated_memory", return_value=150 * G),
++        ):
++            self.assertEqual(
++                memory.plan_clip(memory.requested_limits(ram=0), 27000, "mps", session), previous
++            )
++            smaller = memory.plan_clip(memory.requested_limits(ram=0, vram=96), 27000, "mps", session)
++            self.assertLessEqual(smaller.vram_cache_gb, 96)
++
++    def test_non_apple_devices_use_the_default_loader(self):
++        self.assertIsNone(metal_stream.MetalStream.create([], None))
++        self.assertIsNone(metal_stream.MetalStream.create([], weights.HostCache(1, device="cpu")))
++
++    def test_clip_lookahead_and_bound(self):
++        B = metal_stream.Bank
++        down = [(n, [B(f"d{n}", 0, 2 * G, ())]) for n in range(9)]
++        with patch.object(metal_stream, "vm_stats", return_value=(40 * G, 0, 0)):
++            self.assertEqual(metal_stream._ahead(down, True, True), 2)
++            self.assertEqual(metal_stream._ahead(down, False, True), 1)
++            self.assertEqual(metal_stream._ahead(down, True, False), 1)
++            self.assertEqual(metal_stream._ahead(down[:2], True, True), 1)
++            large = down + [(9, [B("gate", 0, 4 * G, ())])]
++            self.assertEqual(metal_stream._ahead(large, True, True), 1)
++            self.assertEqual(metal_stream._ahead(down + [(9, [])], True, True), 1)
++            self.assertEqual(sum(metal_stream._scratch_plan(down, set(), 3).values()), 6 * G)
++        for low in (None, (33 * G, 0, 0)):
++            with patch.object(metal_stream, "vm_stats", return_value=low):
++                self.assertEqual(metal_stream._ahead(down, True, True), 1)
++
++    def test_staging_is_bounded_even_for_uneven_residency(self):
++        B = metal_stream.Bank
++        layers = [(i, [B(f"d{i}", 0, 2 * G, ()), B(f"g{i}", 2 * G, 4 * G, ())]) for i in range(36)]
++        for gib in range(0, 217, 2):
++            keep = metal_stream.resident_keys([p for _, p in layers], gib * G)
++            plan = metal_stream._scratch_plan(layers, keep)
++            self.assertLessEqual(sum(plan.values()), 12 * G)
++            if gib >= 144:
++                self.assertLessEqual(sum(plan.values()), 4 * G)
++
++    def test_memory_pressure_retires_only_completed_layers(self):
++        B = metal_stream.Bank
++        pairs = [(B(f"d{i}", 0, 2 * G, ()), B(f"g{i}", 2 * G, 4 * G, ())) for i in range(6)]
++        cache = weights.HostCache(0)
++        cache.tensors = {b.key: object() for pair in pairs for b in pair}
++        cache.vram_used = 36 * G
++        stats = [(200 * G, 0, 0), (50 * G, 2 * G, 0), (52 * G, 2 * G, 0), (30 * G, 2 * G, G)]
++        with (
++            patch.object(metal_stream, "vm_stats", side_effect=stats),
++            patch.object(torch.mps, "synchronize"),
++            patch.object(torch.mps, "empty_cache"),
++        ):
++            guard = metal_stream.PressureMonitor()
++            guard.trim(cache, pairs[:2])
++            self.assertTrue(cache.frozen)
++            self.assertEqual(cache.vram_used, 24 * G)
++            self.assertEqual(set(cache.tensors), {b.key for pair in pairs[2:] for b in pair})
++            guard.trim(cache, pairs[:4])
++            self.assertEqual(cache.vram_used, 24 * G)
++            with self.assertRaises(MemoryError):
++                guard.trim(cache, pairs)
++
++    def test_interruption_forgets_reused_cache(self):
++        B = metal_stream.Bank
++        banks = [(B("d", 0, 16, (16,)), B("g", 16, 32, (32,)))]
++        cache = weights.HostCache(1)
++        cache.tensors = {"d": torch.ones(16), "g": torch.ones(32)}
++        cache.frozen = True
++        stream = metal_stream.MetalStream(["unused"], banks, set(cache.tensors))
++        with patch.object(metal_stream, "vm_stats", return_value=None):
++            layers = stream.layers(cache, lambda: None)
++            self.assertEqual(next(layers)[0], 0)
++            layers.close()
++        self.assertFalse(cache.tensors)
++        self.assertEqual(cache.used_gib(), (0, 0))
++
++    @unittest.skipUnless(metal_stream.sys.platform == "darwin", "macOS only")
++    def test_unaligned_short_and_cancelled_reads(self):
++        with tempfile.TemporaryDirectory() as temp:
++            path = Path(temp) / "fixture"
++            data = bytes(range(256)) * 321
++            path.write_bytes(data)
++            buf = bytearray(61448)
++            done = threading.Event()
++            metal_stream._read(path, 773, memoryview(buf), done)
++            self.assertEqual(buf, data[773 : 773 + len(buf)])
++            metal_stream._read(path, 57, memoryview(buf), done, True)
++            self.assertEqual(buf, data[57 : 57 + len(buf)])
++            with self.assertRaises(EOFError):
++                metal_stream._read(path, len(data) - 2, memoryview(buf), done)
++            old = buf[:]
++            done.set()
++            metal_stream._read(path, 0, memoryview(buf), done)
++            self.assertEqual(buf, old)
++
++
++@unittest.skipUnless(torch.backends.mps.is_available(), "needs Metal")
++class MetalTests(unittest.TestCase):
++    def setUp(self):
++        torch.manual_seed(127)
++
++    @torch.inference_mode()
++    def test_int4_all_nibbles_and_offset(self):
++        for cols in (256, 1024, 3072):
++            q = torch.arange(8 * cols, dtype=torch.int32).reshape(2, 4, cols).to(torch.int8)
++            scales = torch.rand(2, 4, dtype=torch.float32)
++            args = [v.to("mps")[1:] for v in (q, scales)]
++            actual = unpack.fast_unpack("convrot_w4a4", args)
++            ref = weights.unpack("convrot_w4a4", (q[1:], scales[1:]))
++            self.assertTrue(torch.equal(actual.cpu().view(torch.int16), ref.view(torch.int16)))
++            self.assertIsNone(unpack.fast_unpack("convrot_w4a4", (args[0], args[1][:, 1:])))
++            self.assertIsNone(unpack.fast_unpack("convrot_w4a4", (args[0][..., ::2], args[1])))
++
++    @torch.inference_mode()
++    def test_prompt_decode_bytes(self):
++        import gguf
++
++        for kind, size, count in (
++            ("Q4_K", 144, 256),
++            ("Q5_K", 176, 256),
++            ("Q6_K", 210, 256),
++            ("Q8_0", 34, 32),
++        ):
++            packed = torch.randint(0, 256, (257, size), dtype=torch.uint8)
++            if kind == "Q6_K":
++                packed[:, -2:] = torch.tensor([201, 49], dtype=torch.uint8)
++            else:
++                packed[:, :2] = torch.tensor([138, 50], dtype=torch.uint8)
++                if kind != "Q8_0":
++                    packed[:, 2:4] = torch.tensor([115, 63], dtype=torch.uint8)
++            ref = gguf.dequantize(packed.numpy(), gguf.GGMLQuantizationType[kind])
++            # A nonzero destination offset exercises the chunked fallback path.
++            out = torch.empty(258, count, dtype=torch.bfloat16, device="mps")[1:]
++            self.assertTrue(mps.gguf_into(packed.to("mps"), kind, out))
++            self.assertTrue(torch.equal(out.cpu(), torch.from_numpy(ref).bfloat16()), kind)
++            self.assertFalse(mps.gguf_into(packed.to("mps")[1:], kind, out))
++
++    @torch.inference_mode()
++    def test_optional_attention_is_local_and_honors_valid_prefix(self):
++        events = []
++
++        def custom(q, k, v, sinks):
++            events.append((len(q), len(k), len(v), sinks.dtype))
++            return torch.ones_like(q)
++
++        config = weights.Swap(mps_attention=custom)
++        planned = memory.fit_mps_limits(config, 2048, 205, 200)
++        self.assertIs(planned.mps_attention, custom)
++        self.assertIsNone(weights.Swap().mps_attention)
++        q = torch.zeros(71, 8, 128, dtype=torch.bfloat16, device="mps")
++        sinks = q.new_zeros(8)
++        result = attention.attention_with_sinks(q, q[:, :2], q[:, :2], sinks, 63, mps_attention=custom)
++        self.assertTrue(result[:63].eq(1).all().item())
++        self.assertTrue(result[63:].eq(0).all().item())
++        base = attention.attention_with_sinks(q, q[:, :2], q[:, :2], sinks, 63)
++        self.assertTrue(base.eq(0).all().item())
++        self.assertEqual(events, [(63, 63, 63, torch.float32)])
++
++    @torch.inference_mode()
++    def test_optional_expert_dispatch_preserves_activation_and_rows(self):
++        from types import SimpleNamespace
++
++        from backend import stream
++
++        calls = []
++
++        def prepare(q, scale):
++            calls.append(tuple(q.shape))
++            return mps.unpack_int4(q, scale)
++
++        def project(inputs, weight, groups):
++            calls.append(groups.counts)
++            return stream.grouped_mm(inputs, weight, groups)
++
++        device = torch.device("mps")
++        x = torch.randn(13, 512, device=device, dtype=torch.bfloat16)
++        order = torch.arange(len(x), device=device)
++        matrix = SimpleNamespace(rotated=True, fmt="convrot_w4a4")
++
++        def weights_for(rows, cols):
++            q = torch.randint(-128, 128, (3, rows, cols // 2), dtype=torch.int8, device=device)
++            scale = torch.full((3, rows), 0.02, device=device)
++            return [q, scale]
++
++        args = (
++            x,
++            order,
++            None,
++            0,
++            len(x),
++            [5, 0, 8],
++            weights_for(2048, 512),
++            weights_for(512, 1024),
++            matrix,
++            matrix,
++        )
++        ref, got = torch.empty_like(x), torch.empty_like(x)
++        config = weights.Swap(fast_grouped_mm=True, mps_experts=(prepare, project))
++        planned = memory.fit_mps_limits(config, 2048, 205, 200)
++        self.assertIs(planned.mps_experts, config.mps_experts)
++        stream._run_expert_batch(*args, weights.Swap(fast_grouped_mm=True), 2048, ref, gather=True)
++        self.assertFalse(calls)
++        stream._run_expert_batch(*args, planned, 2048, got, gather=True)
++        self.assertEqual(calls, [(3, 2048, 256), (3, 512, 512), (5, 0, 8), (5, 0, 8)])
++        self.assertTrue(torch.equal(ref, got))
++
++    @torch.inference_mode()
++    def test_gqa_sink_valid_and_padding(self):
++        rows, live, h, k, d = 137, 131, 8, 2, 128
++        q, key, v = [torch.randn(rows, heads, d).bfloat16() for heads in (h, k, k)]
++        sinks = torch.linspace(-5.0, 9.0, h)
++        ref = attention.attention_with_sinks(q, key, v, sinks, live)
++        got = attention.attention_with_sinks(*(x.to("mps") for x in (q, key, v, sinks)), live).cpu()
++        self.assertTrue(torch.equal(got[live:], torch.zeros_like(got[live:])))
++        self.assertLess((ref.float() - got.float()).norm() / ref.float().norm(), 0.012)
++        empty = attention.attention_with_sinks(*(x.to("mps") for x in (q, key, v, sinks)), 0)
++        self.assertEqual(int(empty.cpu().count_nonzero()), 0)
++
++    @torch.inference_mode()
++    def test_grouped_empty_groups_and_strides(self):
++        counts = [0, 5, 121, 0, 49, 0]
++        x = torch.randn(sum(counts), 64, dtype=torch.bfloat16, device="mps")
++        w = torch.randn(len(counts), 128, 64, dtype=x.dtype, device=x.device)
++        ref = grouped.grouped_mm(x, w, counts, fast=False).cpu().float()
++        got = grouped.grouped_mm(x, w, counts, fast=True).cpu().float()
++        self.assertLess((got - ref).norm() / ref.norm(), 0.01)
++
++    @torch.inference_mode()
++    def test_identity_rows_and_normalized_rope(self):
++        from backend import magi2
++
++        device = torch.device("mps")
++        modality = torch.tensor([0, 0, 1, 1, 2], device=device)
++        self.assertTrue(magi2.ForwardContext(modality, 5).identity_order)
++        self.assertFalse(magi2.ForwardContext(modality.flip(0), 5).identity_order)
++        torch.manual_seed(8714)
++        for n, rotary in (
++            (1, 96),
++            (17, 96),
++            (63, 96),
++            (64, 96),
++            (253, 96),
++            (1, 128),
++            (17, 128),
++            (253, 128),
++        ):
++            raw = torch.randn(n, 10240, device=device, dtype=torch.bfloat16)
++            raw[0].zero_()
++            scale = torch.randn(2, 128, device=device)
++            theta = torch.randn(n, rotary // 2, device=device)
++            c = torch.cat((theta.sin(), theta.cos()), dim=-1)
++            q = raw.new_empty(n + 1, 64, 128)[1:]
++            k = raw.new_empty(n + 1, 8, 128)[1:]
++            self.assertTrue(mps.qk_rope(raw, scale[0], scale[1], c, q, k))
++            for idx, (src, out) in enumerate(
++                zip(raw.split((8192, 1024, 1024), dim=-1)[:2], (q, k), strict=True)
++            ):
++                norm = magi2.rms_norm(src.reshape(n, -1, 128), scale[idx], [n], 1e-6, torch.float32)
++                self.assertTrue(
++                    torch.equal(magi2.apply_rope(norm, c).view(torch.int16), out.view(torch.int16))
++                )
++            self.assertFalse(mps.qk_rope(raw, scale[0], scale[1], c[:, :64], q, k))
++
++    @torch.inference_mode()
++    def test_rms_rows_match_pytorch_word_for_word(self):
++        from backend import magi2
++
++        torch.manual_seed(2599)
++        for width, n in [
++            (6144, 1),
++            (6144, 177),
++            (6144, 512),
++            (6144, 2048),
++            (24576, 17),
++            (24576, 511),
++            (24576, 513),
++            (24576, 2048),
++        ]:
++            x = torch.randn(n + 1, width, dtype=torch.bfloat16, device="mps")[1:]
++            x[0, ::5] = 0.0
++            x[0, 1::5] = -0.0
++            for idx in (0, 2):
++                weight = torch.randn(3 * width, device=x.device) if width == 6144 else None
++                dtype = x.dtype if weight is not None else torch.float32
++                bits = torch.int16 if weight is not None else torch.int32
++                sizes = [n if kind == idx else 0 for kind in range(3)]
++                ref = magi2.rms_norm(x, weight, sizes, 1e-6, dtype)
++                val = magi2.rms_norm(x, weight, sizes, 1e-6, dtype, fast=True)
++                self.assertTrue(torch.equal(ref.view(bits), val.view(bits)))
++            self.assertIsNone(mps.rms_rows(x[:, :256], None, torch.float32))
++        # A mixed chunk must not select the weight for only one modality.
++        q = torch.randn(13, 6144, device="mps", dtype=torch.bfloat16)
++        w = torch.randn(3 * 6144, device=q.device)
++        args = q, w, [9, 3, 1], 1e-6, q.dtype
++        self.assertTrue(torch.equal(magi2.rms_norm(*args), magi2.rms_norm(*args, fast=True)))
++
++    @torch.inference_mode()
++    def test_moment_selection_and_fallback(self):
++        from unittest.mock import patch
++
++        torch.manual_seed(8991)
++        for n, d in ((513, 24576), (513, 6144), (1792, 24576), (8192, 6144)):
++            x = torch.randn(n + 1, d, dtype=torch.bfloat16, device="mps")[1:]
++            x[0].zero_()
++            x[1::7, 3::19] *= 32
++            w = torch.randn(d, device="mps") if d == 6144 else None
++            dtype = torch.float32 if w is None else torch.bfloat16
++            bits = torch.int32 if w is None else torch.int16
++            with patch.object(mps, "_MATCH_MOMENTS", False):
++                expected = mps.rms_rows(x, w, dtype)
++            actual = mps.rms_rows(x, w, dtype)
++            self.assertTrue(torch.equal(actual.view(bits), expected.view(bits)))
++            del actual, expected, x
++
++    @torch.inference_mode()
++    def test_sinkhorn4_sums_and_fallbacks(self):
++        from backend import magi2
++
++        torch.manual_seed(1771)
++        ref = magi2.HyperConnection(4, 4, 1)
++        x = torch.randn(15361, 4, 4, device="mps", dtype=torch.float32)
++        m = torch.softmax(x * 8.0, dim=-1) + 1e-12
++        if mps._MATCH_MOMENTS:
++            for n in (4096, 4097, 15361):
++                expected = ref.normalize_residual(m[:n])
++                actual = mps.sinkhorn4(m[:n], 20, 1e-12)
++                self.assertTrue(torch.equal(actual.view(torch.int32), expected.view(torch.int32)))
++        self.assertIsNone(mps.sinkhorn4(m[:4095], 20, 1e-12))
++        self.assertIsNone(mps.sinkhorn4(m.transpose(-2, -1), 20, 1e-12))
++        self.assertIsNone(mps.sinkhorn4(m, 19, 1e-12))
++        self.assertIsNone(mps.sinkhorn4(m, 20, 1e-9))
++        self.assertIsNone(mps.sinkhorn4(m.bfloat16(), 20, 1e-12))
++
++    @torch.inference_mode()
++    def test_gate_rounding_and_full_attention_buffer(self):
++        torch.manual_seed(197009)
++        for n in (1, 177, 224, 2048, 8192):
++            q = torch.randn(n + 1, 64, 128, dtype=torch.bfloat16, device="mps")[1:]
++            g = torch.randn(n, 64, device="mps").sigmoid()
++            g[0, :3] = torch.tensor([0.0, 1.0, 0.5], device="mps")
++            expected = q.float().mul_(g[:, :, None]).flatten(1).bfloat16()
++            actual = mps.apply_attention_gate(q, g)
++            self.assertTrue(torch.equal(actual.view(torch.int16), expected.view(torch.int16)))
++            self.assertIsNone(mps.apply_attention_gate(q[:, :8], g))
++            del expected, actual
++        q = q[:32]
++        args = (q, q[:, :8], q[:, :8], q.new_zeros(64), len(q))
++        dest = q.clone()
++        direct = attention.attention_with_sinks(*args, mps_attention=lambda *a: dest)
++        self.assertIs(direct, dest)
++        repeated = attention.attention_with_sinks(*args, mps_attention=lambda *a: a[0])
++        self.assertTrue(torch.equal(q, repeated))
++        self.assertNotEqual(repeated.untyped_storage().data_ptr(), q.untyped_storage().data_ptr())
++
++    @torch.inference_mode()
++    def test_mix_real_width_offset_and_tail(self):
++        from backend.magi2 import HyperConnection
++
++        torch.manual_seed(7306)
++        for rows in (1, 17, 177, 224, 2048):
++            streams = torch.randn(rows + 1, 4, 6144, device="mps", dtype=torch.bfloat16)[1:]
++            coeff = torch.randn(rows, 4, device="mps").sigmoid().to(streams.dtype)
++            mixed = mps.mix_input(streams, coeff)
++            original = torch.einsum("tn,tnc->tc", coeff.float(), streams.float()).to(streams.dtype)
++            self.assertTrue(torch.equal(mixed, original))
++            matrix = torch.randn(rows, 4, 4, device="mps").softmax(-1).to(streams.dtype)
++            output = HyperConnection.post(streams, mixed, coeff, matrix)
++            self.assertTrue(mps.finish_residual(streams, mixed, coeff, matrix))
++            self.assertTrue(torch.equal(output, streams))
++            self.assertIsNone(mps.mix_input(streams[:, :, :512].contiguous(), coeff))
++
++    @torch.inference_mode()
++    def test_residual_batched_norm_and_fused_update(self):
++        from types import SimpleNamespace
++
++        from backend.magi2 import HyperConnection
++
++        model = HyperConnection(4, 512, 1).to("mps")
++        model.proj.weight.normal_(0, 0.06)
++        model.bias.normal_(0, 1.0)
++        x = torch.randn(255, 4, 512, dtype=torch.bfloat16, device="mps")[1:]
++        y = torch.randn(255, 512, dtype=x.dtype, device=x.device)[1:]
++        for rows in (1, 23, 127):
++            reference = []
++            raw = []
++            for block in x.split(rows):
++                group = SimpleNamespace(sizes=[len(block)])
++                scale, res, original = model.pre(block, group)
++                post, mat, mixed = model.pre(block, group, defer=True)
++                self.assertTrue(torch.equal(original, mixed))
++                self.assertTrue(torch.equal(post, scale))
++                reference.append(res)
++                raw.append(mat)
++            norm = model.normalize_residual(torch.cat(raw)).to(x.dtype)
++            self.assertTrue(torch.equal(norm, torch.cat(reference)))
++            scale = torch.randn(len(x), 4, device=x.device, dtype=x.dtype)
++            ref = model.post(x, y, scale, norm)
++            result = x.clone()
++            self.assertTrue(mps.finish_residual(result, y, scale, norm))
++            self.assertTrue(torch.equal(result, ref))
++            self.assertFalse(mps.finish_residual(result, y, scale, norm[:, 0]))
++
++    @torch.inference_mode()
++    def test_swiglu_bytes(self):
++        for width in (256, 2048, 8192):
++            x = (torch.randn(34, width * 2) * 4).bfloat16().to("mps")[1:]
++            ref = grouped.swiglu7(x, fast=False)
++            act = grouped.swiglu7(x)
++            self.assertTrue(torch.equal(act.cpu(), ref.cpu()))
++        self.assertIsNone(mps.swiglu(x[..., ::2]))
++
++    @torch.inference_mode()
++    def test_head_planning_exact_with_ties(self):
++        import torch.nn.functional as F
++
++        torch.manual_seed(520)
++        device = torch.device("mps")
++        for n in (1, 23, 2048):
++            x = torch.randn(n, 16, 512, device=device, dtype=torch.bfloat16)
++            w = torch.randn(16, 256, 512, device=device) / 16
++            bias = torch.randn(16, 256, device=device) / 10
++            w[2].zero_()
++            bias[2].zero_()
++            x[0].zero_()
++            maps = mps.route_heads(x, w, bias, 5.16)
++            self.assertEqual(len(maps), 16)
++            for h, (tokens, route_weights, order, counts) in enumerate(maps):
++                scores = torch.sigmoid(F.linear(x[:, h].float(), w[h]))
++                ids = (scores + bias[h]).topk(8, dim=-1).indices
++                expected = F.normalize(scores.gather(1, ids), p=1, dim=-1, eps=1e-12) * 5.16
++                ref = ids.flatten().argsort(stable=True)
++                self.assertEqual(torch.bincount(ids.flatten(), minlength=256).tolist(), counts)
++                self.assertTrue(torch.equal(order, ref))
++                self.assertTrue(torch.equal(tokens, ref // 8))
++                self.assertTrue(torch.equal(route_weights, expected.flatten()[ref]))
++
++    @torch.inference_mode()
++    def test_expert_reduction_is_repeatable(self):
++        x = torch.randn(123 * 8, 512, dtype=torch.bfloat16)
++        p = torch.randperm(len(x))
++        w = torch.rand(len(x), dtype=torch.float32)
++        ref = torch.zeros(123, 512)
++        ref.index_add_(0, p // 8, x.float() * w[:, None])
++        args = tuple(v.to("mps") for v in (x, w, p))
++        out = mps.reduce_experts(*args).cpu()
++        for i in range(3):
++            self.assertTrue(torch.equal(mps.reduce_experts(*args).cpu(), out))
++        self.assertLess((out.float() - ref).norm() / ref.norm(), 0.003)
++
++    @torch.inference_mode()
++    def test_repeated_streaming_and_partial_cache(self):
++        if not hasattr(torch.mps, "_host_alias_storage"):
++            self.skipTest("requires host aliases")
++        # A tiny multi-shard stream checks nonzero offsets and mixed-width slot reuse.
++        with tempfile.TemporaryDirectory() as temp:
++            files, groups, refs = [], [], {}
++            for i in range(7):
++                path = Path(temp) / f"layer-{i}"
++                files.append(path)
++                payload = bytearray(200003)
++                pair = []
++                for j, (off, n) in enumerate(((119, 8192), (31011, 65536))):
++                    key = f"{i}/{j}"
++                    refs[key] = torch.randint(-128, 128, (n,), dtype=torch.int8)
++                    payload[off : off + n] = refs[key].numpy().tobytes()
++                    pair.append(metal_stream.Bank(key, off, n, (n,)))
++                groups.append(pair)
++                path.write_bytes(payload)
++            keep = {f"{i}/{i % 2}" for i in range(len(groups))}
++            plan = metal_stream.MetalStream(files, groups, keep)
++            cache = weights.HostCache(0, 1, "mps")
++            for short in (False, True, True, False):
++                seen = set()
++                for i, path, layer in plan.layers(cache, lambda: None, short_clip=short):
++                    for b in groups[i]:
++                        seen.add(b.key)
++                        self.assertTrue(torch.equal(refs[b.key], layer.get(None, b.key).cpu()))
++                self.assertEqual(seen, set(refs))
++                self.assertEqual(set(cache.tensors), keep)
++            self.assertEqual(cache.vram_used, sum(refs[k].nbytes for k in keep))
++            # Closing the iterator simulates a cancelled ComfyUI job while
++            # another layer is already in flight.
++            stream = plan.layers(cache, lambda: None, short_clip=True)
++            next(stream)
++            stream.close()
++            self.assertEqual(cache.tensors, {})
++            self.assertEqual(cache.vram_used, 0)
++            self.assertTrue(cache.frozen)
++            self.assertFalse(any(t.name.startswith("magi-metal") for t in threading.enumerate()))
++
++    @torch.inference_mode()
++    def test_file_cache_reduction_preserves_shared_buffers(self):
++        if not hasattr(torch.mps, "_host_alias_storage"):
++            self.skipTest("requires host aliases")
++        # Scale GiB to 64 KiB for the I/O plan. Only the pressure and
++        # process counters are simulated. All files and MPS reads are real.
++        unit = 65536
++        size = unit * 2
++        io = metal_stream
++        with tempfile.TemporaryDirectory() as temp:
++            files, banks, expected = [], [], []
++            for i in range(11):
++                path = Path(temp) / f"part-{i}"
++                data = bytes([i + 1]) * size
++                path.write_bytes(data)
++                files.append(path)
++                expected.append(data)
++                banks.append((io.Bank(f"bank-{i}", 0, size, (size,)),))
++            plan = io.MetalStream(files, banks, set())
++            plan.paged = {layer[0].key for layer in banks}
++            cache = weights.HostCache(0, 1, "mps")
++            cache.frozen = True
++            with (
++                patch.object(io, "_GIB", unit),
++                patch.object(io, "vm_stats", return_value=(40 * unit, 0, 0)),
++                patch.object(io, "disk_read_bytes", side_effect=[0, 20 * unit] * 3) as reads,
++                patch.object(io, "_read", wraps=io._read) as jobs,
++            ):
++                guard = io.PressureMonitor()
++                guard.auto_cache = True
++                for count in (11, 11, 11, 8, 8):
++                    jobs.reset_mock()
++                    for i, _, layer in plan.layers(cache, lambda: None, pressure=guard, short_clip=True):
++                        actual = layer.get(None, banks[i][0].key).cpu().numpy().tobytes()
++                        self.assertEqual(actual, expected[i])
++                    self.assertEqual(jobs.call_count, 22)
++                    self.assertEqual(sum(call.args[-1] for call in jobs.call_args_list), count * 2)
++                    self.assertFalse(cache.tensors)
++                self.assertEqual(reads.call_count, 6)
++                self.assertEqual(len(plan.paged), 11)
++
++    @torch.inference_mode()
++    def test_tail_only_pass_has_no_expert_reads(self):
++        banks = (
++            [(), ()] + [(metal_stream.Bank(f"bank{i}", 0, 2048, (2048,)),) for i in range(36)] + [(), ()]
++        )
++        plan = metal_stream.MetalStream(list(range(40)), banks, set())
++        cache = weights.HostCache(0, 1, "mps")
++        cache.frozen = True
++        with patch.object(metal_stream, "_submit", side_effect=AssertionError("unexpected bank read")):
++            results = list(plan.layers(cache, lambda: None, start_layer=38))
++        self.assertEqual([x[0] for x in results], [38, 39])
++        self.assertFalse(any(t.name.startswith("magi-metal") for t in threading.enumerate()))
++
++    @torch.inference_mode()
++    def test_direct_reader_and_synchronization(self):
++        if not hasattr(torch.mps, "_host_alias_storage"):
++            self.skipTest("requires host aliases")
++        with tempfile.TemporaryDirectory() as temp:
++            path = Path(temp) / "weights"
++            raw = bytes(range(256)) * 8192
++            path.write_bytes(raw)
++            for i in range(5):
++                x = metal_stream.read_gguf(path, i * 41, len(raw) - 256, torch.device("mps"))
++                y = x.bitwise_xor(37).cpu().bitwise_xor(37)
++                self.assertEqual(y.numpy().tobytes(), raw[i * 41 : i * 41 + y.numel()])
++                del x
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_qwen_gguf.py b/tests/test_qwen_gguf.py
+index ad24412..17b0770 100644
+--- a/tests/test_qwen_gguf.py
++++ b/tests/test_qwen_gguf.py
+@@ -2,6 +2,7 @@
+ import tempfile
+ import unittest
+ from pathlib import Path
++from types import SimpleNamespace
+ from unittest.mock import patch
+ 
+ import numpy as np
+@@ -73,6 +74,88 @@ def _write(path, model, merged):
+ 
+ @unittest.skipUnless(gguf, "Requires gguf")
+ class QwenGGUFTest(unittest.TestCase):
++    def test_weight_index_keeps_tensor_offsets_and_other_fields(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            path = Path(tmp) / "words.gguf"
++            w = gguf.GGUFWriter(path, "qwen35")
++            w.add_token_list(["rain", "夜", " a", "", "⚔"])
++            w.add_token_scores([-1.0, -0.5, 0.0, 0.2, 0.5])
++            w.add_token_types([1, 1, 1, 1, 1])
++            w.add_token_merges(["r ai", "rai n"])
++            w.add_array("control.values", [1, 4, 5])
++            w.add_tensor("blk.0.test", np.arange(64, dtype=np.float32).reshape(4, 16))
++            w.write_header_to_file()
++            w.write_kv_data_to_file()
++            w.write_tensors_to_file()
++            w.close()
++            before = gguf.GGUFReader(path, mode="r")
++            after = qwen_gguf._tensor_reader(gguf)(path, mode="r")
++            self.assertEqual(after.get_field("general.architecture").contents(), "qwen35")
++            self.assertEqual(after.get_field("control.values").contents(), [1, 4, 5])
++            self.assertEqual(before.data_offset, after.data_offset)
++            self.assertEqual(before.tensors[0].data_offset, after.tensors[0].data_offset)
++            np.testing.assert_array_equal(before.tensors[0].data, after.tensors[0].data)
++
++    def test_weight_index_rejects_bad_token_length(self):
++        cls = qwen_gguf._tensor_reader(gguf)
++        if cls is gguf.GGUFReader:
++            self.skipTest("GGUF reader shortcut unavailable")
++        import struct
++
++        obj = object.__new__(cls)
++        kind = gguf.GGUFValueType
++        key = b"tokenizer.ggml.tokens"
++        buf = struct.pack("<Q", len(key)) + key + struct.pack("<I", kind.ARRAY)
++        for payload in (b"", struct.pack("<IQ", kind.STRING, 4),
++                        struct.pack("<IQQ", kind.STRING, 1, 500),
++                        struct.pack("<IQ", kind.FLOAT32, 99)):
++            obj.data = np.frombuffer(buf + payload, dtype=np.uint8)
++            with self.assertRaises(ValueError):
++                obj._get_field_parts(len(buf), kind.ARRAY)
++
++    def test_layer_read_bounds(self):
++        def part(n, kind="Q4_K"):
++            return SimpleNamespace(
++                shape=(3, 5), tensor_type=SimpleNamespace(name=kind), data_offset=34391,
++                n_bytes=n, data=SimpleNamespace(nbytes=n, flags=SimpleNamespace(c_contiguous=True)),
++            )
++        mib = 1024**2
++        values = {"blk.0.a": part(200*mib), "blk.0.b": part(200*mib),
++                  "blk.0.c": part(mib), "blk.0.d": part(mib-1), "blk.0.e": part(mib, "F32"),
++                  "blk.1.c": part(4*mib)}
++        spans = qwen_gguf._stage_ranges(values, 0)
++        self.assertEqual([x[0] for x in spans], ["blk.0.a", "blk.0.c"])
++        self.assertLessEqual(sum(span[-1] for span in spans), 320*mib)
++        for name, pos, pad, n in spans:
++            self.assertEqual(pos + pad, values[name].data_offset)
++            self.assertEqual(n - pad, values[name].n_bytes)
++
++    def test_reader_cancellation_is_prompt_local(self):
++        weights = object.__new__(qwen_gguf.GGUFWeights)
++        weights.path = Path("unused")
++        seen = []
++
++        def schedule(obj, i, device, pool, stop):
++            seen.append((i, stop))
++            return {}, [pool.submit(lambda: 1)]
++
++        with (
++            patch("backend.apple_memory.vm_stats", return_value=(40 * 1024**3, 0, 0)),
++            patch.object(torch.mps, "_host_alias_storage", create=True),
++            patch.object(torch.mps, "compile_shader", create=True),
++            patch.object(torch.mps, "synchronize"),
++            patch.object(qwen_gguf, "_queue_layer", schedule),
++            patch.object(weights, "layer") as call,
++        ):
++            with self.assertRaises(InterruptedError), weights.layer_reader("mps", 3) as read:
++                read(0, None, "mps")
++                raise InterruptedError
++            call.assert_called_once_with(0, None, "mps", staged={})
++            self.assertEqual([i for i, stop in seen], [0, 1])
++            self.assertTrue(all(stop.is_set() for i, stop in seen))
++            with weights.layer_reader("cpu", 3) as read:
++                self.assertIs(read, call)
++
+     def compare_blocks(self, device):
+         rng = np.random.default_rng(42)
+         for name in sorted(qwen_gguf._FAST):

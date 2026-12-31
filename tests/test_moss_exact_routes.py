@@ -25,6 +25,22 @@ class _Scope:
         p._scope.reset(self.token); self.inference.__exit__(*exc)
 
 
+def test_report_distinguishes_optional_fusion_from_joined_cfg(monkeypatch):
+    monkeypatch.setattr(p.torch_mpp_qcache, '_hardware', lambda: True)
+    monkeypatch.setattr(p.torch_mpp_qcache, '_ultra', lambda: True)
+    monkeypatch.setenv('ASFP8_MOSS_FFN_EPILOGUE', '1')
+    monkeypatch.setattr(p, '_epilogue_installed', False)
+    assert 'joined CFG rows' in p._configured_routes()
+    monkeypatch.setattr(p, '_epilogue_installed', True)
+    assert 'joined CFG rows' not in p._configured_routes()
+    assert 'optional FC1/SiTU fusion' in p._configured_routes()
+    monkeypatch.setenv('ASFP8_MOSS_FFN_DISPATCH', '0')
+    assert 'joined CFG rows' in p._configured_routes()
+    monkeypatch.setenv('ASFP8_MOSS_CFG_JOIN', '0')
+    assert 'joined CFG rows' not in p._configured_routes()
+    assert 'optional FC1/SiTU fusion' not in p._configured_routes()
+
+
 def test_join_only_inside_an_exact_moss_sample(monkeypatch):
     seen = []
     original = lambda a, b: seen.append((a, b)) or False
@@ -39,7 +55,12 @@ def test_join_only_inside_an_exact_moss_sample(monkeypatch):
         assert p._can_join(lambda *x: 'original', a, b) == 'original'
         monkeypatch.setenv('ASFP8_MOSS_CFG_JOIN', '1')
         monkeypatch.setenv('ASFP8_MOSS_FFN_EPILOGUE', '1')
+        monkeypatch.setattr(p, '_epilogue_installed', False)
+        assert p._joining()  # a failed source check keeps the ordinary joined path
+        monkeypatch.setattr(p, '_epilogue_installed', True)
         assert p._can_join(lambda *x: 'original', a, b) == 'original'
+        monkeypatch.setenv('ASFP8_MOSS_SITU_QUANT', '1')
+        assert p._joining()
 
 
 @pytest.mark.parametrize('extra', [dict(control=object()), dict(patches=object()), dict(area=(1, 1, 0, 0)),
@@ -101,13 +122,15 @@ def test_gemm_schedule_flag_reaches_the_kernel(monkeypatch):
     assert seen == [(), (True,)]
 
 
-def test_sample_scopes_the_gemm_schedule(monkeypatch):
+@pytest.mark.parametrize('ultra', [True, False])
+def test_sample_scopes_the_gemm_schedule(monkeypatch, ultra):
+    monkeypatch.setattr(p.torch_mpp_qcache, '_ultra', lambda: ultra)
     monkeypatch.setattr(p, '_cache_budget', lambda: 0)
     monkeypatch.setattr(p, '_eligible', lambda *a: True)
     model = NS(layers=[])
     g = NS(inner_model=NS(diffusion_model=model))
     with torch.inference_mode():
-        assert p._sample(lambda *a, **k: i8.moss_gemm_schedule.get(), type(model), g) is True
+        assert p._sample(lambda *a, **k: i8.moss_gemm_schedule.get(), type(model), g) is ultra
         monkeypatch.setenv('ASFP8_MOSS_GEMM_SCHEDULE', '0')
         assert p._sample(lambda *a, **k: i8.moss_gemm_schedule.get(), type(model), g) is False
     assert i8.moss_gemm_schedule.get() is False

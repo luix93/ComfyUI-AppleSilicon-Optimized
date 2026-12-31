@@ -1,0 +1,225 @@
+{
+  "1": {
+    "inputs": {
+      "filename_prefix": "M5-Tests/H3-Hangar",
+      "format": "auto",
+      "format.codec": "auto",
+      "codec": "auto",
+      "video": [
+        "13",
+        0
+      ]
+    },
+    "class_type": "SaveVideo",
+    "_meta": {
+      "title": "Save clip with audio"
+    }
+  },
+  "2": {
+    "inputs": {
+      "vae_name": "minimax_h3_video_vae_int8_convrot.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Video VAE  ·  INT8 ConvRot"
+    }
+  },
+  "3": {
+    "inputs": {
+      "vae_name": "minimax_h3_audio_vae_fp32.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Audio VAE"
+    }
+  },
+  "4": {
+    "inputs": {
+      "samples": [
+        "8",
+        0
+      ],
+      "vae": [
+        "3",
+        0
+      ]
+    },
+    "class_type": "VAEDecodeAudio",
+    "_meta": {
+      "title": "Decode audio"
+    }
+  },
+  "5": {
+    "inputs": {
+      "samples": [
+        "8",
+        0
+      ],
+      "vae": [
+        "2",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "Decode video"
+    }
+  },
+  "6": {
+    "inputs": {
+      "sampler_name": "res_multistep"
+    },
+    "class_type": "KSamplerSelect",
+    "_meta": {
+      "title": "Sampler"
+    }
+  },
+  "7": {
+    "inputs": {
+      "scheduler": "simple",
+      "steps": 20,
+      "denoise": 1,
+      "model": [
+        "15",
+        0
+      ]
+    },
+    "class_type": "BasicScheduler",
+    "_meta": {
+      "title": "Schedule  ·  20 steps"
+    }
+  },
+  "8": {
+    "inputs": {
+      "noise": [
+        "12",
+        0
+      ],
+      "guider": [
+        "9",
+        0
+      ],
+      "sampler": [
+        "6",
+        0
+      ],
+      "sigmas": [
+        "7",
+        0
+      ],
+      "latent_image": [
+        "14",
+        1
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "Sample video and audio"
+    }
+  },
+  "9": {
+    "inputs": {
+      "model": [
+        "15",
+        0
+      ],
+      "conditioning": [
+        "14",
+        0
+      ]
+    },
+    "class_type": "BasicGuider",
+    "_meta": {
+      "title": "Guidance"
+    }
+  },
+  "10": {
+    "inputs": {
+      "unet_name": "Minimax-H3/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "H3  ·  INT8 video model"
+    }
+  },
+  "11": {
+    "inputs": {
+      "clip_name": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+      "type": "minimax",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "Text encoder  ·  Qwen3-VL"
+    }
+  },
+  "12": {
+    "inputs": {
+      "noise_seed": 121802
+    },
+    "class_type": "RandomNoise",
+    "_meta": {
+      "title": "Noise  ·  fixed seed"
+    }
+  },
+  "13": {
+    "inputs": {
+      "fps": 24,
+      "bit_depth": 8,
+      "color_space": "sRGB",
+      "chroma_subsampling": "auto",
+      "codec": "none",
+      "images": [
+        "5",
+        0
+      ],
+      "audio": [
+        "4",
+        0
+      ]
+    },
+    "class_type": "CreateVideo",
+    "_meta": {
+      "title": "Join video and audio"
+    }
+  },
+  "14": {
+    "inputs": {
+      "prompt": "A continuous live action cinematic shot. Inside a sunlit aircraft hangar in daytime, a young adult male mechanic with short black hair and a navy blue canvas jacket stands by the side of a silver aircraft. Medium close shot from the chest up, subject centered, bright windows and exposed steel rafters in soft focus. He starts facing to the right in three quarter view, turns his head to look into the camera, squints and gives a single small friendly smile. An almost static camera drifts slowly closer. Photorealistic skin, subtle natural facial movement, soft shafts of warm daylight. Quiet airy room tone. No dialogue, music, lettering or cuts.",
+      "width": 832,
+      "height": 480,
+      "length": 124,
+      "clip": [
+        "11",
+        0
+      ],
+      "vae": [
+        "2",
+        0
+      ]
+    },
+    "class_type": "MiniMaxH3ImageToVideo",
+    "_meta": {
+      "title": "Scene  ·  832 × 480 at 24 fps"
+    }
+  },
+  "15": {
+    "inputs": {
+      "cache": "Forecast Cache · 0.20",
+      "sparse": "SOL Metal · fast",
+      "tokens": "Off",
+      "log_activity": true,
+      "approximate_references": false,
+      "model": [
+        "10",
+        0
+      ],
+      "adapter_mode": "Use LoRA node"
+    },
+    "class_type": "AppleSiliconH3QuickAcceleration",
+    "_meta": {
+      "title": "H3 Acceleration · Simple"
+    }
+  }
+}

@@ -32,6 +32,7 @@ _SOURCE_HASHES = {
 }
 # Releases that carry the complete-sampler validation first done on 2.14.1.
 _CURRENT_RELEASES = ('2.14.1', '2.15.0')
+_H3_MAX_TOKENS = 131_072
 _library = None
 _half_library = None
 _h3_long_library = None
@@ -310,10 +311,12 @@ def _supports(q, k, v, kwargs, *, h3_protected=False):
     wan = _wan(q, k)
     trellis = _trellis2(q, k)
     direct3d = _direct3d(q, k)
-    # H3 long clips are validated through 65,536 tokens; other families keep
-    # their existing limit. Kernel arithmetic and tile geometry are unchanged.
-    # Direct3D-V3's cross-attention is checked at 57,661 queries; its windows stay within 32,768.
-    max_tokens = 65536 if q.shape[1] == k.shape[1] == 56 or (direct3d and q.shape[1] == 16) else 32768
+    # H3 uses 56 BF16 heads, including protected rows with a longer KV sequence.
+    # Direct3D-V3's 16-head cross-attention retains its own limit.
+    if q.shape[1] == k.shape[1] == 56:
+        max_tokens = _H3_MAX_TOKENS
+    else:
+        max_tokens = 65536 if direct3d and q.shape[1] == 16 else 32768
     dtype = q.dtype if direct3d else torch.float16 if wan else torch.bfloat16
     if (any(t.dtype != dtype
             or t.ndim != 4 or t.stride(-1) != 1 for t in (q, k, v))
@@ -322,7 +325,7 @@ def _supports(q, k, v, kwargs, *, h3_protected=False):
             or k.shape[0] != q.shape[0] or k.shape[-1] != q.shape[-1]
             or not (wan or trellis or direct3d or _qwen_edit(q, k) or _qwen_large(q, k) or _ltx25(q, k) or _yue2(q, k) or (
                 h3_protected and q.shape[1] == k.shape[1] == 56
-                and q.shape[2] <= k.shape[2] <= 65536
+                and q.shape[2] <= k.shape[2] <= _H3_MAX_TOKENS
                 and current_torch()
                 and os.environ.get("PYTORCH_MPS_FAST_MATH", "0") == "0"
                 and os.environ.get("ASFP8_H3_PREFIX_QCACHE", "1") == "1") or (
@@ -349,7 +352,7 @@ def _h3_long_schedule(q, k):
     # length); below about 6,000 the default schedule is 1% faster.
     return (current_torch()
             and q.shape[1] == k.shape[1] == 56
-            and 8192 <= q.shape[2] <= 65536
+            and 8192 <= q.shape[2] <= _H3_MAX_TOKENS
             and os.environ.get('ASFP8_H3_LONG_ATTN', '1') == '1')
 
 

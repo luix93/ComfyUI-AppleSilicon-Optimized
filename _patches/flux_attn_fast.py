@@ -38,6 +38,7 @@ import sys
 import torch
 
 from . import flux2_glue
+from ._common import inference_only
 
 TAG = "[AppleSilicon-Optimized/flux_fast]"
 
@@ -114,6 +115,8 @@ def _fast_double_forward(self, img, txt, vec, pe, attn_mask=None,
     D = self.hidden_size // H
     if (
         (K is None and _fallback("double", "kernel unavailable"))
+        # ComfyUI 0.50 uses out-of-place residuals during LoRA training.
+        or (not inference_only() and _fallback("double", "training or gradients"))
         or (img.device.type != "mps" and _fallback("double", "non-MPS"))
         or ((img.dtype != torch.bfloat16 or txt.dtype != torch.bfloat16)
             and _fallback("double", f"dtype {img.dtype}/{txt.dtype}"))
@@ -202,6 +205,7 @@ def _fast_single_forward(self, x, vec, pe, attn_mask=None, modulation_dims=None,
     D = self.hidden_size // H
     if (
         (K is None and _fallback("single", "kernel unavailable"))
+        or (not inference_only() and _fallback("single", "training or gradients"))
         or (x.device.type != "mps" and _fallback("single", "non-MPS"))
         or (x.dtype != torch.bfloat16 and _fallback("single", f"dtype {x.dtype}"))
         or (attn_mask is not None and _fallback("single", "attn_mask"))

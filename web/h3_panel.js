@@ -15,7 +15,7 @@ const CACHE_HELP = {
     block_oracle: "Measures block error without skipping model work.",
 };
 const ATTENTION_NAMES = {bf16: "SOL · BF16", int8: "SOL Metal · INT8 (M5)", dense_int8: "Dense Metal · INT8 v1 (M5)", dense_floatpv: "Dense Metal · INT8 QK / BF16 PV (M5)", dense_int8_v2: "Dense Metal · INT8 v2 (M5)", dense_int8_v3: "Dense Metal · INT8 v3, Kitchen numerics (M5)", int8_hybrid: "SOL Metal hybrid · + dense INT8 (M5)",
-    vsa_metal: "VSA · Metal (FastH3)"};
+    spark: "Spark Metal · experimental (M5)", vsa_metal: "VSA · Metal (FastH3)"};
 const FIELDS = {
     cache_reuse_threshold: "Reuse threshold", cache_start_percent: "Start fraction", cache_end_percent: "End fraction",
     cache_max_consecutive_skips: "Maximum skips", cache_audio_weight: "Audio veto weight", cache_verbose: "Log cache activity",
@@ -162,9 +162,12 @@ export function buildH3Panel(controls, presets, specs, properties, resized) {
         const mode = controls.get("cache_mode"); cache.help.textContent = CACHE_HELP[mode] || "Custom cache method.";
         const attention = controls.get("sparse_backend");
         const vsa = attention === "vsa_metal";
-        note.textContent = vsa && controls.get("sparse_attention") ? "Experimental FastH3 VSA. Uses the checkpoint's learned gates. Compare reference fidelity, motion and audio; no cache or token reduction."
+        const spark = attention === "spark";
+        note.textContent = spark && controls.get("sparse_attention") ? "Experimental Spark. Use standard H3 text-to-video with audio. Set cache and token reduction to Off."
+            : vsa && controls.get("sparse_attention") ? "Experimental FastH3 VSA. Uses the checkpoint's learned gates. Compare reference fidelity, motion and audio; no cache or token reduction."
             : "Built in · no extra nodes. Presets tested at 20 steps without Turbo LoRA. Combinations need a quality check.";
-        groups.sparse.help.textContent = vsa ? "FastH3 trained VSA gates required. Cache/tokens must be Off. 128-token tiles use Omni's per-reference-video routing; 64 keeps references dense like ComfyUI. Auto scratch is 256 MiB."
+        groups.sparse.help.textContent = spark ? "M5 · regroups 64-row video tiles per head. The fraction rounds up, with 0 selecting 20%. Other tiles use weighted summaries. Prefix queries retain full precision. Audio and motion can change."
+            : vsa ? "FastH3 trained VSA gates required. Cache/tokens must be Off. 128-token tiles use Omni's per-reference-video routing; 64 keeps references dense like ComfyUI. Auto scratch is 256 MiB."
             : attention === "dense_floatpv" ? "Every key is retained. INT8 QK with BF16 PV and FP32 accumulation; approximate, opt-in M5 kernel."
             : attention === "dense_int8_v3" ? "Every key is retained. Kitchen-style INT8 numerics: Q/K rotation and per-tile probabilities; protected steps and layers use the exact backend."
             : attention === "dense_int8_v2" ? "Every key is retained. General INT8 kernel: 255-level probabilities, per-channel V, INT32 accumulation; protected steps and layers use the exact backend."
@@ -180,10 +183,10 @@ export function buildH3Panel(controls, presets, specs, properties, resized) {
             else if (key.startsWith("vsa_")) label.hidden = !vsa || (key === "vsa_reference_keep_percent" && Number(controls.get("vsa_tile_size")) === 64);
             else if (["sparse_window_mode","sparse_dense_leading_blocks"].includes(key)) label.hidden = vsa;
             else if (key === "sparse_approximate_references") label.hidden = !["int8","int8_hybrid","dense_int8","dense_floatpv","dense_int8_v2","dense_int8_v3"].includes(attention);
-            else if (key === "sparse_topk_ratio") label.hidden = !["int8","int8_hybrid"].includes(attention);
-            else if (key === "sparse_tau") label.hidden = vsa || ["dense_int8","dense_floatpv","dense_int8_v2","dense_int8_v3"].includes(attention) || (["int8","int8_hybrid"].includes(attention) && controls.get("sparse_topk_ratio") > 0);
+            else if (key === "sparse_topk_ratio") label.hidden = !["int8","int8_hybrid","spark"].includes(attention);
+            else if (key === "sparse_tau") label.hidden = spark || vsa || ["dense_int8","dense_floatpv","dense_int8_v2","dense_int8_v3"].includes(attention) || (["int8","int8_hybrid"].includes(attention) && controls.get("sparse_topk_ratio") > 0);
             else if (key === "sparse_mode") label.hidden = vsa;
-            else if (key === "sparse_memory_budget_gib") label.hidden = !["int8","int8_hybrid","dense_int8","dense_floatpv","dense_int8_v2","dense_int8_v3"].includes(attention) && !vsa;
+            else if (key === "sparse_memory_budget_gib") label.hidden = !["int8","int8_hybrid","dense_int8","dense_floatpv","dense_int8_v2","dense_int8_v3"].includes(attention) && !vsa && !spark;
         }
         details.get("cache").hidden = !cacheActive;
         for (const [group,key] of [["sparse","sparse_attention"],["tokens","token_reduction"]]) {
@@ -192,7 +195,7 @@ export function buildH3Panel(controls, presets, specs, properties, resized) {
         }
         const active = [];
         if (cacheActive) active.push(CACHE_NAMES[mode] || mode);
-        if (controls.get("sparse_attention")) active.push(vsa ? "VSA Metal" : attention === "dense_floatpv" ? "Dense Metal · floating PV" : attention === "dense_int8_v3" ? "Dense Metal" : attention === "dense_int8_v2" ? "Dense Metal · v2" : attention === "dense_int8" ? "Dense Metal · v1" : attention === "int8_hybrid" ? "SOL Metal hybrid" : attention === "int8" ? "SOL Metal" : "SOL");
+        if (controls.get("sparse_attention")) active.push(spark ? "Spark Metal" : vsa ? "VSA Metal" : attention === "dense_floatpv" ? "Dense Metal · floating PV" : attention === "dense_int8_v3" ? "Dense Metal" : attention === "dense_int8_v2" ? "Dense Metal · v2" : attention === "dense_int8" ? "Dense Metal · v1" : attention === "int8_hybrid" ? "SOL Metal hybrid" : attention === "int8" ? "SOL Metal" : "SOL");
         if (controls.get("sparse_attention") && ["int8", "int8_hybrid", "dense_int8", "dense_floatpv", "dense_int8_v2", "dense_int8_v3"].includes(attention) && controls.get("sparse_approximate_references")) active.push("visual references approximate");
         if (controls.get("token_reduction")) active.push("token reduction");
         badge.textContent = active.length ? "APPROXIMATE" : "EXACT";
